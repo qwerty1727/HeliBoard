@@ -113,6 +113,7 @@ public final class InputLogic {
     // This has package visibility so it can be accessed from InputLogicHandler.
     /* package */ final WordComposer mWordComposer;
     public final RichInputConnection mConnection;
+    private final RussianCommaAutocorrect mCommaAuto = new RussianCommaAutocorrect();
     private final RecapitalizeStatus mRecapitalizeStatus = new RecapitalizeStatus();
 
     private int mDeleteCount;
@@ -179,10 +180,10 @@ public final class InputLogic {
         mConnection.tryFixIncorrectCursorPosition();
         cancelDoubleSpacePeriodCountdown();
         mInputLogicHandler.reset();
-        mConnection.requestCursorUpdates(true, true);
+     mConnection.requestCursorUpdates(true, true);
         setInlineEmojiSearchAction(false);
+        mCommaAuto.clearUndo();
     }
-
     /**
      * Call this when the subtype changes.
      * @param combiningSpec the spec string for the combining rules
@@ -408,6 +409,7 @@ public final class InputLogic {
         // We set this to NONE because after a cursor move, we don't want the space
         // state-related special processing to kick in.
         mSpaceState = SpaceState.NONE;
+        mCommaAuto.clearUndo();
 
         final boolean selectionChangedOrSafeToReset =
                 oldSelStart != newSelStart || oldSelEnd != newSelEnd // selection changed
@@ -1195,9 +1197,18 @@ public final class InputLogic {
             }
 
             if (!shouldAvoidSendingCode) {
-                mConnection.commitCodePoint(codePoint);
-            }
-        } else {
+        mConnection.commitCodePoint(codePoint);
+        if (mCommaAuto == null) {
+            mCommaAuto = new RussianCommaAutocorrect();
+        }
+        mCommaAuto.tryInsertAfterSpace(
+            mConnection,
+            mLatinIME.getCurrentInputEditorInfo(),
+            RichInputMethodManager.getInstance().getCurrentSubtypeLocale(),
+            true
+        );
+    }
+} else {
             if (SpaceState.PHANTOM == inputTransaction.getSpaceState()
                     && (settingsValues.isUsuallyFollowedBySpace(codePoint) || isInsideDoubleQuoteOrAfterDigit)) {
                 // If we are in phantom space state, and the user presses a separator, we want to
@@ -1247,9 +1258,16 @@ public final class InputLogic {
      * @param event The event to handle.
      * @param inputTransaction The transaction in progress.
      */
-    private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
-        mSpaceState = SpaceState.NONE;
-        mDeleteCount++;
+        private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
+    // Сначала пробуем отменить только что вставленную авто-запятую
+    if (mCommaAuto.tryUndoOnBackspace(mConnection)) {
+        inputTransaction.setDidAffectContents();
+        inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
+        return;
+    }
+
+    mSpaceState = SpaceState.NONE;
+    mDeleteCount++;
         SettingsValues sv = inputTransaction.getSettingsValues();
 
         // In many cases after backspace, we need to update the shift state. Normally we need

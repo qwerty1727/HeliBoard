@@ -183,7 +183,8 @@ public final class InputLogic {
         mInputLogicHandler.reset();
      mConnection.requestCursorUpdates(true, true);
         setInlineEmojiSearchAction(false);
-        mCommaAuto.clearUndo();
+        mCommaAuto.reset();
+        preloadCommaModel();
     }
     /**
      * Call this when the subtype changes.
@@ -1197,14 +1198,8 @@ public final class InputLogic {
                 inputTransaction.setRequiresUpdateSuggestions();
             }
 
-                        if (!shouldAvoidSendingCode) {
+            if (!shouldAvoidSendingCode) {
                 mConnection.commitCodePoint(codePoint);
-                mCommaAuto.tryInsertAfterSpace(
-                        mConnection,
-                        mLatinIME.getCurrentInputEditorInfo(),
-                        RichInputMethodManager.getInstance().getCurrentSubtypeLocale(),
-                        true
-                );
             }
         } else {
             if (SpaceState.PHANTOM == inputTransaction.getSpaceState()
@@ -1248,7 +1243,19 @@ public final class InputLogic {
             }
         }
 
+        // Automatic commas for Russian
+        mCommaAuto.onSeparator(mConnection, mLatinIME.getCurrentInputEditorInfo(), preloadCommaModel());
+
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
+    }
+
+    /** Loads the comma model if the current layout is Russian, returns the layout's locale. */
+    private Locale preloadCommaModel() {
+        final Locale locale = RichInputMethodManager.getInstance().getCurrentSubtypeLocale();
+        if ("ru".equals(locale.getLanguage())) {
+            RussianCommaAutocorrect.preload(mLatinIME.getAssets());
+        }
+        return locale;
     }
 
     /**

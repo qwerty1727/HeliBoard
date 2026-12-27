@@ -44,6 +44,7 @@ import helium314.keyboard.latin.LastComposedWord;
 import helium314.keyboard.latin.LatinIME;
 import helium314.keyboard.latin.NgramContext;
 import helium314.keyboard.latin.RichInputConnection;
+import helium314.keyboard.latin.RichInputMethodManager;
 import helium314.keyboard.latin.SingleDictionaryFacilitator;
 import helium314.keyboard.latin.WordComposer;
 import helium314.keyboard.latin.common.Constants;
@@ -1196,19 +1197,16 @@ public final class InputLogic {
                 inputTransaction.setRequiresUpdateSuggestions();
             }
 
-            if (!shouldAvoidSendingCode) {
-        mConnection.commitCodePoint(codePoint);
-        if (mCommaAuto == null) {
-            mCommaAuto = new RussianCommaAutocorrect();
-        }
-        mCommaAuto.tryInsertAfterSpace(
-            mConnection,
-            mLatinIME.getCurrentInputEditorInfo(),
-            RichInputMethodManager.getInstance().getCurrentSubtypeLocale(),
-            true
-        );
-    }
-} else {
+                        if (!shouldAvoidSendingCode) {
+                mConnection.commitCodePoint(codePoint);
+                mCommaAuto.tryInsertAfterSpace(
+                        mConnection,
+                        mLatinIME.getCurrentInputEditorInfo(),
+                        RichInputMethodManager.getInstance().getCurrentSubtypeLocale(),
+                        true
+                );
+            }
+        } else {
             if (SpaceState.PHANTOM == inputTransaction.getSpaceState()
                     && (settingsValues.isUsuallyFollowedBySpace(codePoint) || isInsideDoubleQuoteOrAfterDigit)) {
                 // If we are in phantom space state, and the user presses a separator, we want to

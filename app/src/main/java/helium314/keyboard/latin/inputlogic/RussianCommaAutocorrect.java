@@ -26,8 +26,8 @@ public final class RussianCommaAutocorrect {
 
     private static final String TAG = "RussianComma";
     private static final String ASSET = "ru_commas.bin";
-    private static final int CONTEXT_CHARS = 600;
-    private static final int MAX_WORDS = 48;
+    private static final int CONTEXT_CHARS = 1000;
+    private static final int MAX_WORDS = 64;
     private static final int MAX_MEMORY = 40;
     private static final String SENTENCE_END = ".!?…";
     /** Punctuation the model does not see at all. */
@@ -185,7 +185,12 @@ public final class RussianCommaAutocorrect {
             start--;
         }
         List<Word> words = split(text, start, end);
-        if (words.size() > MAX_WORDS) words = words.subList(words.size() - MAX_WORDS, words.size());
+        // Cut long sentences in big steps, so the model can mostly reuse what it has computed.
+        if (words.size() > MAX_WORDS) {
+            int half = MAX_WORDS / 2;
+            int drop = ((words.size() - MAX_WORDS - 1) / half + 1) * half;
+            words = words.subList(drop, words.size());
+        }
         final int count = words.size();
         if (count < 2) return false;
         final Word lastWord = words.get(count - 1);

@@ -5,7 +5,10 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -118,55 +121,107 @@ final class CommaModel {
         return (float) (1 / (1 + Math.exp(-x)));
     }
 
+    /** A word which was already processed: what went in and the state of the network after it. */
+    private static final class Step {
+        final String word;
+        final boolean comma;
+        final boolean other;
+        final float[] input;
+        final float[] state;
+
+        Step(String word, boolean comma, boolean other, float[] input, float[] state) {
+            this.word = word;
+            this.comma = comma;
+            this.other = other;
+            this.input = input;
+            this.state = state;
+        }
+    }
+
+    /** The sentence typed so far, so that usually only the new word has to be computed. */
+    private final List<Step> cache = new ArrayList<>();
+
     /**
+     * Not thread safe.
+     *
      * @param sentence    normalized words of the current sentence
      * @param comma       whether there is a comma before each word
      * @param other       whether there is other punctuation before each word
      * @param sentenceEnd whether the sentence is finished
      * @return result[t][lag] is the probability of a comma before word t - lag, seen after word t.
      *         With sentenceEnd there is one more row for the end of the sentence.
+     *         Only the last {@link #LAGS} rows are filled.
      */
     float[][] predict(String[] sentence, boolean[] comma, boolean[] other, boolean sentenceEnd) {
-        int steps = sentence.length + (sentenceEnd ? 1 : 0);
-        int inputSize = dw + 2 * ds + 3;
-        float[][] inputs = new float[steps][inputSize];
-        for (int t = 0; t < steps; t++) {
-            boolean end = t == sentence.length;
-            float[] x = inputs[t];
-            int word = end ? 1 : lookup(words, sentence[t]);
-            int s3 = end ? 1 : lookup(suffixes3, suffix(sentence[t], 3));
-            int s4 = end ? 1 : lookup(suffixes4, suffix(sentence[t], 4));
-            System.arraycopy(wordVectors[word], 0, x, 0, dw);
-            System.arraycopy(suffix3Vectors[s3], 0, x, dw, ds);
-            System.arraycopy(suffix4Vectors[s4], 0, x, dw + ds, ds);
-            x[inputSize - 3] = t >= 3 && comma[t - 3] ? 1 : 0;
-            x[inputSize - 2] = !end && other[t] ? 1 : 0;
-            x[inputSize - 1] = t == 0 ? 1 : 0;
+        int known = 0;
+        while (known < sentence.length && known < cache.size()) {
+            Step step = cache.get(known);
+            if (!step.word.equals(sentence[known]) || step.comma != (known >= 3 && comma[known - 3])
+                    || step.other != other[known]) break;
+            known++;
+        }
+        cache.subList(known, cache.size()).clear();
+        for (int t = known; t < sentence.length; t++) {
+            boolean before = t >= 3 && comma[t - 3];
+            float[] x = input(sentence[t], before, other[t], t == 0);
+            float[] state = advance(x, t == 0 ? new float[hidden] : cache.get(t - 1).state);
+            cache.add(new Step(sentence[t], before, other[t], x, state));
         }
 
-        float[][] result = new float[steps][LAGS];
-        float[] state = new float[hidden];
-        float[] joined = new float[inputSize + hidden];
-        float[] gates = new float[2 * hidden];
+        List<float[]> inputs = new ArrayList<>(sentence.length + 1);
+        List<float[]> states = new ArrayList<>(sentence.length + 1);
+        for (Step step : cache) {
+            inputs.add(step.input);
+            states.add(step.state);
+        }
+        if (sentenceEnd) {
+            int t = sentence.length;
+            float[] x = input(null, t >= 3 && comma[t - 3], false, t == 0);
+            inputs.add(x);
+            states.add(advance(x, t == 0 ? new float[hidden] : states.get(t - 1)));
+        }
+
+        float[][] result = new float[inputs.size()][LAGS];
+        int inputSize = dw + 2 * ds + 3;
         float[] features = new float[hidden + LAGS * inputSize];
         float[] layer = new float[mlp];
-        for (int t = 0; t < steps; t++) {
-            System.arraycopy(inputs[t], 0, joined, 0, inputSize);
-            System.arraycopy(state, 0, joined, inputSize, hidden);
-            for (int i = 0; i < 2 * hidden; i++) gates[i] = sigmoid(dot(gateWeights[i], joined) + gateBias[i]);
-            for (int i = 0; i < hidden; i++) joined[inputSize + i] = gates[hidden + i] * state[i];
-            for (int i = 0; i < hidden; i++) {
-                float candidate = (float) Math.tanh(dot(stateWeights[i], joined) + stateBias[i]);
-                state[i] += gates[i] * (candidate - state[i]);
-            }
-            System.arraycopy(state, 0, features, 0, hidden);
-            for (int lag = 0; lag < LAGS; lag++) {
-                int from = hidden + lag * inputSize;
-                if (t >= lag) System.arraycopy(inputs[t - lag], 0, features, from, inputSize);
+        for (int t = Math.max(0, inputs.size() - LAGS); t < inputs.size(); t++) {
+            Arrays.fill(features, 0);
+            System.arraycopy(states.get(t), 0, features, 0, hidden);
+            for (int lag = 0; lag < LAGS && lag <= t; lag++) {
+                System.arraycopy(inputs.get(t - lag), 0, features, hidden + lag * inputSize, inputSize);
             }
             for (int i = 0; i < mlp; i++) layer[i] = Math.max(0, dot(mlpWeights[i], features) + mlpBias[i]);
             for (int lag = 0; lag < LAGS; lag++) result[t][lag] = sigmoid(dot(outWeights[lag], layer) + outBias[lag]);
         }
         return result;
+    }
+
+    /** @param word the normalized word, or null for the end of the sentence */
+    private float[] input(String word, boolean commaThreeBack, boolean other, boolean first) {
+        int inputSize = dw + 2 * ds + 3;
+        float[] x = new float[inputSize];
+        System.arraycopy(wordVectors[word == null ? 1 : lookup(words, word)], 0, x, 0, dw);
+        System.arraycopy(suffix3Vectors[word == null ? 1 : lookup(suffixes3, suffix(word, 3))], 0, x, dw, ds);
+        System.arraycopy(suffix4Vectors[word == null ? 1 : lookup(suffixes4, suffix(word, 4))], 0, x, dw + ds, ds);
+        x[inputSize - 3] = commaThreeBack ? 1 : 0;
+        x[inputSize - 2] = other ? 1 : 0;
+        x[inputSize - 1] = first ? 1 : 0;
+        return x;
+    }
+
+    /** One step of the recurrent layer, returns the new state. */
+    private float[] advance(float[] x, float[] state) {
+        float[] joined = Arrays.copyOf(x, x.length + hidden);
+        System.arraycopy(state, 0, joined, x.length, hidden);
+        float[] gates = new float[2 * hidden];
+        for (int i = 0; i < 2 * hidden; i++) gates[i] = sigmoid(dot(gateWeights[i], joined) + gateBias[i]);
+        for (int i = 0; i < hidden; i++) joined[x.length + i] = gates[hidden + i] * state[i];
+        float[] next = new float[hidden];
+        for (int i = 0; i < hidden; i++) {
+            float candidate = (float) Math.tanh(dot(stateWeights[i], joined) + stateBias[i]);
+            next[i] = state[i] + gates[i] * (candidate - state[i]);
+        }
+        return next;
     }
 }

@@ -1265,7 +1265,7 @@ public final class InputLogic {
      */
         private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
     // Сначала пробуем отменить только что вставленную авто-запятую
-    if (mCommaAuto.tryUndoOnBackspace(mConnection)) {
+    if (!deleteWord && mCommaAuto.tryUndoOnBackspace(mConnection)) {
         inputTransaction.setDidAffectContents();
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
         return;

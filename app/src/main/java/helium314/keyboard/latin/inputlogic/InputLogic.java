@@ -1244,7 +1244,11 @@ public final class InputLogic {
         }
 
         // Automatic commas for Russian
-        mCommaAuto.onSeparator(mConnection, mLatinIME.getCurrentInputEditorInfo(), preloadCommaModel());
+        final Locale commaLocale = preloadCommaModel();
+        final String commaMode = Settings.getValues().mRussianCommas;
+        if (!"off".equals(commaMode)) {
+            mCommaAuto.onSeparator(mConnection, mLatinIME.getCurrentInputEditorInfo(), commaLocale, commaMode);
+        }
 
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
     }
@@ -1252,7 +1256,9 @@ public final class InputLogic {
     /** Loads the comma model if the current layout is Russian, returns the layout's locale. */
     private Locale preloadCommaModel() {
         final Locale locale = RichInputMethodManager.getInstance().getCurrentSubtypeLocale();
-        if ("ru".equals(locale.getLanguage())) {
+        if ("off".equals(Settings.getValues().mRussianCommas)) {
+            RussianCommaAutocorrect.unload();
+        } else if ("ru".equals(locale.getLanguage())) {
             RussianCommaAutocorrect.preload(mLatinIME.getAssets());
         }
         return locale;

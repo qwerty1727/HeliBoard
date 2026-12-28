@@ -553,4 +553,9 @@
     <string name="gesture_data_single_instance_per_word">Только один экземпляр каждого слова</string>
     <string name="delete_swipe_letters">Буквы</string>
     <string name="delete_swipe_words">Слова</string>
+    <string name="russian_commas">Автозапятые (русский)</string>
+    <string name="russian_commas_off">Выключены</string>
+    <string name="russian_commas_strict">Строго</string>
+    <string name="russian_commas_balanced">Баланс</string>
+    <string name="russian_commas_often">Чаще</string>
 </resources>

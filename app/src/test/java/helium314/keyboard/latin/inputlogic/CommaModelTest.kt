@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package helium314.keyboard.latin.inputlogic
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class CommaModelTest {
+    private val model = File("src/main/assets/ru_commas.bin").inputStream().buffered().use { CommaModel(it) }
+
+    private fun commas(sentence: String, sentenceEnd: Boolean, mode: String = "balanced"): List<Int> {
+        val words = sentence.split(" ").map { CommaModel.normalize(it) }.toTypedArray()
+        val p = model.predict(words, BooleanArray(words.size), BooleanArray(words.size), sentenceEnd)
+        val newest = p.size - 1
+        return (maxOf(1, newest - CommaModel.LAGS + 1) until words.size).filter {
+            RussianCommaAutocorrect.wantsComma(p, model.thresholds, it, RussianCommaAutocorrect.shift(mode))
+        }
+    }
+
+    @Test fun commaBeforeImperative() = assertEquals(listOf(2), commas("если хочешь приходи", false))
+
+    @Test fun noCommaInQuestion() = assertEquals(emptyList(), commas("ты когда придёшь домой", true))
+
+    @Test fun olderStepIsStillChecked() {
+        val p = Array(4) { FloatArray(CommaModel.LAGS) }
+        p[2][0] = 0.99f
+        assertEquals(true, RussianCommaAutocorrect.wantsComma(p, model.thresholds, 2, 0f))
+    }
+}

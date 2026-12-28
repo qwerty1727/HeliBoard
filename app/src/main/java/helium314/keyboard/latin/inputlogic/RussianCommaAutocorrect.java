@@ -83,6 +83,27 @@ public final class RussianCommaAutocorrect {
         sModel = model;
     }
 
+    /** Frees the model, the next {@link #preload} loads it again. */
+    public static synchronized void unload() {
+        if (sModel == null) return;
+        sModel = null;
+        sLoading = false;
+    }
+
+    /** Shift of the thresholds in logit space for the setting value, positive means fewer commas. */
+    static float shift(String mode) {
+        return "strict".equals(mode) ? 0.6f : "often".equals(mode) ? -0.6f : 0f;
+    }
+
+    /** Whether any step processed so far says there is a comma before word {@code gap}. */
+    static boolean wantsComma(float[][] probability, float[] thresholds, int gap, float shift) {
+        for (int lag = 0; lag < CommaModel.LAGS && gap + lag < probability.length; lag++) {
+            double odds = thresholds[lag] / (1 - thresholds[lag]) * Math.exp(shift);
+            if (probability[gap + lag][lag] > odds / (1 + odds)) return true;
+        }
+        return false;
+    }
+
     private static boolean isRussian(Locale locale) {
         return locale != null
                 && "ru".equalsIgnoreCase(locale.getLanguage());
@@ -146,7 +167,8 @@ public final class RussianCommaAutocorrect {
     public boolean onSeparator(
             RichInputConnection connection,
             EditorInfo editorInfo,
-            Locale subtypeLocale
+            Locale subtypeLocale,
+            String mode
     ) {
         clearUndo();
         final CommaModel model = sModel;
@@ -214,15 +236,10 @@ public final class RussianCommaAutocorrect {
         final int newest = probability.length - 1;
         for (int gap = Math.max(1, newest - (CommaModel.LAGS - 1)); gap < count; gap++) {
             Word word = words.get(gap);
-            if (word.comma || word.other) continue;
-            boolean wanted = false;
-            for (int lag = 0; lag < CommaModel.LAGS; lag++) {
-                int step = gap + lag;
-                // Without sentence end only the newest step is new, older ones were checked before.
-                if (step > newest || (!sentenceEnd && step != newest)) continue;
-                if (probability[step][lag] > model.thresholds[lag]) wanted = true;
-            }
-            if (!wanted) continue;
+            // Older steps are checked too: words from gestures or suggestions don't send a separator,
+            // so their step may not have been checked yet. Removed commas stay in memory.
+            if (word.comma || word.other
+                    || !wantsComma(probability, model.thresholds, gap, shift(mode))) continue;
             final int position = words.get(gap - 1).end;
             final String context = context(normalized, gap);
             final int absolute = cursor < 0 ? position : cursor - (text.length() - position);

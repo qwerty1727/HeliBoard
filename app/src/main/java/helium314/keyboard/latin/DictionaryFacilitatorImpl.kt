@@ -245,9 +245,11 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
                 }
 
                 listener?.onUpdateMainDictionaryAvailability(hasAtLeastOneInitializedMainDictionary())
-                latchForWaitingLoadingMainDictionary.countDown()
             } catch (e: Throwable) {
                 Log.e(TAG, "could not initialize main dictionaries for $locales", e)
+            } finally {
+                // Waiting callers must be released even when loading or the listener fails.
+                latchForWaitingLoadingMainDictionary.countDown()
             }
         }
     }

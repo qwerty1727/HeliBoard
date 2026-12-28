@@ -10,8 +10,12 @@ import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.Log
 import helium314.keyboard.latin.utils.prefs
 
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+
 object ExpandableDictionaryUtils {
-    private val upToDateDicts = hashSetOf<String>()
+    // read and changed by the startup coroutine, dictionary loading and content observers
+    private val upToDateDicts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     /** fill with dicts from file system, so we don't recreate on app start (misses changes that were made while different keyboard were active) */
     fun initUpToDateDicts(context: Context) {

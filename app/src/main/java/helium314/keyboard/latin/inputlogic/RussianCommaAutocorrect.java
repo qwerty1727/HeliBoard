@@ -8,6 +8,7 @@ import android.view.inputmethod.EditorInfo;
 
 import java.io.BufferedInputStream;
 import java.io.InputStream;
+import java.util.concurrent.Callable;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -35,6 +36,9 @@ public final class RussianCommaAutocorrect {
 
     private static volatile CommaModel sModel;
     private static boolean sLoading;
+    private static final int MAX_LOAD_FAILURES = 3;
+    private static int sGeneration;
+    private static int sFailures;
 
     private static final class Word {
         final int start;
@@ -64,15 +68,38 @@ public final class RussianCommaAutocorrect {
 
     /** Loads the model in the background. Safe to call often. */
     public static synchronized void preload(final AssetManager assets) {
-        if (sModel != null || sLoading || assets == null) return;
+        if (assets != null) preload(() -> assets.open(ASSET));
+    }
+
+    /** Returns the loading thread, or null if there is nothing to load. */
+    static synchronized Thread preload(final Callable<InputStream> source) {
+        // A broken asset must not start a new thread on every space.
+        if (sModel != null || sLoading || sFailures >= MAX_LOAD_FAILURES) return null;
         sLoading = true;
-        new Thread(() -> {
-            try (InputStream stream = new BufferedInputStream(assets.open(ASSET), 1 << 16)) {
-                sModel = new CommaModel(stream);
+        final int generation = sGeneration;
+        final Thread thread = new Thread(() -> {
+            CommaModel model = null;
+            try (InputStream stream = new BufferedInputStream(source.call(), 1 << 16)) {
+                model = new CommaModel(stream);
             } catch (Exception | OutOfMemoryError e) {
                 Log.e(TAG, "Could not load the comma model", e);
+            } finally {
+                finishLoading(generation, model);
             }
-        }, TAG).start();
+        }, TAG);
+        thread.start();
+        return thread;
+    }
+
+    private static synchronized void finishLoading(final int generation, final CommaModel model) {
+        if (generation != sGeneration) return; // unloaded meanwhile
+        sLoading = false;
+        sModel = model;
+        sFailures = model == null ? sFailures + 1 : 0;
+    }
+
+    static boolean isLoaded() {
+        return sModel != null;
     }
 
     /** For tests. */
@@ -80,11 +107,12 @@ public final class RussianCommaAutocorrect {
         sModel = model;
     }
 
-    /** Frees the model, the next {@link #preload} loads it again. */
+    /** Frees the model and cancels a running load, the next {@link #preload} loads it again. */
     public static synchronized void unload() {
-        if (sModel == null) return;
-        sModel = null;
+        sGeneration++;
         sLoading = false;
+        sFailures = 0;
+        sModel = null;
     }
 
     /** Shift of the thresholds in logit space for the setting value, positive means fewer commas. */

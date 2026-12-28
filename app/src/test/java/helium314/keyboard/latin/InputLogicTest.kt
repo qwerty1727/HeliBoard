@@ -737,6 +737,21 @@ class InputLogicTest {
         setText("") // (re)sets selection and composing word
     }
 
+    @Test fun heldBackspaceDoesNotReopenWords() {
+        reset()
+        setText("hello, how")
+        repeat(5) {
+            latinIME.onEvent(Event.createSoftwareKeypressEvent(Event.NOT_A_CODE_POINT, KeyCode.DELETE, 0,
+                Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, true))
+            while (messages.isNotEmpty()) latinIME.mHandler.handleMessage(messages.removeAt(0))
+        }
+        assertEquals("hello", getTextFromConnection())
+        assertEquals("", composingText)
+        handleMessages() // key released
+        checkConnectionConsistency()
+        assertEquals("hello", getTextFromConnection())
+    }
+
     private fun chainInput(text: String) = text.forEach { input(it.code) }
 
     private fun input(char: Char) = input(char.code)

@@ -1440,7 +1440,15 @@ public final class InputLogic {
             // Consider unlearning the word being deleted (if we have not done so already).
             unlearnWordBeingDeleted(inputTransaction.getSettingsValues());
         }
-        restartSuggestionsAfterDelete(inputTransaction);
+        if (event.isKeyRepeat()) {
+            // Don't reopen words as composing text while Backspace is held: editors that lag behind
+            // then insert a copy of the word on the next delete. Resume once the key is released
+            // (the delay is longer than the repeat interval, so each repeat postpones it).
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+            mLatinIME.mHandler.postResumeSuggestions(true /* shouldDelay */);
+        } else {
+            restartSuggestionsAfterDelete(inputTransaction);
+        }
     }
 
     private void restartSuggestionsAfterDelete(InputTransaction inputTransaction) {

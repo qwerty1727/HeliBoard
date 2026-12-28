@@ -24,7 +24,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - uses: gradle/actions/setup-gradle@v3
@@ -33,7 +33,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build with Gradle
-        run: ./gradlew testDebugUnitTest --tests '*CommaModelTest'
+        run: ./gradlew testDebugUnitTest --tests '*CommaModelTest' --tests '*ClipboardDaoTest' --tests '*InputLogicTest'
 
       - name: Archive reports for failed job
         uses: actions/upload-artifact@v4

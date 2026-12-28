@@ -411,7 +411,6 @@ public final class InputLogic {
         // We set this to NONE because after a cursor move, we don't want the space
         // state-related special processing to kick in.
         mSpaceState = SpaceState.NONE;
-        mCommaAuto.clearUndo();
 
         final boolean selectionChangedOrSafeToReset =
                 oldSelStart != newSelStart || oldSelEnd != newSelEnd // selection changed
@@ -1271,12 +1270,6 @@ public final class InputLogic {
      */
         private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
     // Сначала пробуем отменить только что вставленную авто-запятую
-    if (!deleteWord && mCommaAuto.tryUndoOnBackspace(mConnection)) {
-        inputTransaction.setDidAffectContents();
-        inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
-        return;
-    }
-
     mSpaceState = SpaceState.NONE;
     mDeleteCount++;
         SettingsValues sv = inputTransaction.getSettingsValues();

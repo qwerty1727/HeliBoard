@@ -20,7 +20,6 @@ import helium314.keyboard.latin.utils.Log;
 import android.view.inputmethod.InputMethodManager;
 
 import helium314.keyboard.keyboard.KeyboardLayoutSet;
-import helium314.keyboard.latin.dictionary.ExpandableDictionaryUtils;
 import helium314.keyboard.latin.settings.Settings;
 import helium314.keyboard.latin.utils.UncachedInputMethodManagerUtils;
 import helium314.keyboard.settings.SettingsActivity;
@@ -64,11 +63,6 @@ public final class SystemBroadcastReceiver extends BroadcastReceiver {
         } else if (Intent.ACTION_LOCALE_CHANGED.equals(intentAction)) {
             Log.i(TAG, "System locale changed");
             KeyboardLayoutSet.Companion.onSystemLocaleChanged();
-        } else if (Intent.ACTION_USER_UNLOCKED.equals(intentAction)) {
-            Log.i(TAG, "User has been unlocked");
-            AppUpgradeKt.checkVersionUpgrade(context);
-            AppUpgradeKt.transferOldPinnedClips(context);
-            ExpandableDictionaryUtils.INSTANCE.initUpToDateDicts(context);
         }
 
         // The process that hosts this broadcast receiver is invoked and remains alive even after

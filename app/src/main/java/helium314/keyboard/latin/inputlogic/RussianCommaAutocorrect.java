@@ -61,9 +61,6 @@ public final class RussianCommaAutocorrect {
 
     private final List<Inserted> memory = new ArrayList<>();
 
-    private String undoOriginal;
-    private String undoInserted;
-    private int undoCursor = -1;
 
     /** Loads the model in the background. Safe to call often. */
     public static synchronized void preload(final AssetManager assets) {
@@ -170,7 +167,6 @@ public final class RussianCommaAutocorrect {
             Locale subtypeLocale,
             String mode
     ) {
-        clearUndo();
         final CommaModel model = sModel;
         if (model == null || connection == null
                 || !isRussian(subtypeLocale)
@@ -265,9 +261,6 @@ public final class RussianCommaAutocorrect {
         connection.deleteTextBeforeCursor(original.length());
         connection.commitText(replacement.toString(), 1);
 
-        undoOriginal = original;
-        undoInserted = replacement.toString();
-        undoCursor = connection.getExpectedSelectionEnd();
         return true;
     }
 
@@ -299,41 +292,8 @@ public final class RussianCommaAutocorrect {
         if (memory.size() > MAX_MEMORY) memory.remove(0);
     }
 
-    public boolean tryUndoOnBackspace(RichInputConnection connection) {
-        if (connection == null || undoInserted == null || undoOriginal == null) {
-            clearUndo();
-            return false;
-        }
-
-        if (connection.getExpectedSelectionEnd() != undoCursor) {
-            clearUndo();
-            return false;
-        }
-
-        CharSequence before =
-                connection.getTextBeforeCursor(undoInserted.length(), 0);
-
-        if (before == null || !undoInserted.contentEquals(before)) {
-            clearUndo();
-            return false;
-        }
-
-        connection.deleteTextBeforeCursor(undoInserted.length());
-        connection.commitText(undoOriginal, 1);
-
-        clearUndo();
-        return true;
-    }
-
-    public void clearUndo() {
-        undoOriginal = null;
-        undoInserted = null;
-        undoCursor = -1;
-    }
-
     /** A new text field. */
     public void reset() {
-        clearUndo();
         memory.clear();
     }
 }

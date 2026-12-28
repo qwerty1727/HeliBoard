@@ -2,7 +2,6 @@
 package helium314.keyboard.latin.dictionary
 
 import android.content.Context
-import helium314.keyboard.compat.isUserLocked
 import helium314.keyboard.latin.define.DebugFlags
 import helium314.keyboard.latin.dictionary.contacts.ContactsBinaryDictionary
 import helium314.keyboard.latin.dictionary.history.UserHistoryDictionary
@@ -16,8 +15,7 @@ object ExpandableDictionaryUtils {
 
     /** fill with dicts from file system, so we don't recreate on app start (misses changes that were made while different keyboard were active) */
     fun initUpToDateDicts(context: Context) {
-        // filesDir is credential-protected for regular installs and is unavailable before unlock.
-        if (isUserLocked(context)) return
+        // listFiles() returns null while the storage is still locked after a reboot
         val files = context.filesDir.listFiles {
             it.isDirectory && it.name.endsWith(".dict") && !it.name.startsWith(UserHistoryDictionary.NAME)
         } ?: return

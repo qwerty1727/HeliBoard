@@ -26,4 +26,16 @@ class CommaModelTest {
         p[2][0] = 0.99f
         assertEquals(true, RussianCommaAutocorrect.wantsComma(p, model.thresholds, 2, 0f))
     }
+
+    @Test fun tailWordWithoutFullStop() {
+        assertEquals(listOf(1), commas("сделаю честно", false))
+        assertEquals(listOf(2), commas("позвони мне хорошо", false))
+    }
+
+    @Test fun asideOnBothSides() = assertEquals(listOf(1), commas("я если что", false))
+
+    @Test fun noCommaBeforeAdverbOfManner() {
+        assertEquals(emptyList(), commas("отвечай мне честно", true))
+        assertEquals(emptyList(), commas("веди себя там хорошо", true))
+    }
 }

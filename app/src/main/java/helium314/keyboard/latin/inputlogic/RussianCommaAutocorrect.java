@@ -186,11 +186,17 @@ public final class RussianCommaAutocorrect {
         // Only one word in the field: a new message.
         if (text.length() < CONTEXT_CHARS && text.trim().indexOf(' ') < 0) memory.clear();
 
-        // Either "word " or a finished sentence: "word." / "word? "
+        // Either "word " or a finished sentence: "word." / "word? " / a line finished with Enter.
         int end = text.length();
-        final boolean space = text.charAt(end - 1) == ' ';
-        if (space) end--;
         boolean sentenceEnd = false;
+        // A new line really ends the sentence, so the model may be told so even without a full stop.
+        final boolean newLine = text.charAt(end - 1) == '\n';
+        if (newLine) {
+            end--;
+            sentenceEnd = true;
+        }
+        final boolean space = end > 0 && text.charAt(end - 1) == ' ';
+        if (space) end--;
         while (end > 0 && SENTENCE_END.indexOf(text.charAt(end - 1)) >= 0) {
             end--;
             sentenceEnd = true;

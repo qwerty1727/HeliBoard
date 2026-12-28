@@ -34,7 +34,6 @@ class App : Application() {
             scope.launch {
                 SubtypeSettings.init(ctx)
                 RichInputMethodManager.init(ctx)
-                checkVersionUpgrade(ctx)
             },
             scope.launch { FoldableUtils.init(ctx) },
             scope.launch { Settings.init(ctx) },
@@ -43,7 +42,11 @@ class App : Application() {
             scope.launch { transferOldPinnedClips(ctx) }, // todo: remove in a few months, maybe end 2026
             scope.launch { Defaults.initDynamicDefaults(ctx) }
         )
-        runBlocking { jobs.joinAll() } // word should be finished before anything else is started
+        runBlocking {
+            jobs.joinAll()
+            // AppUpgrade uses Settings and SubtypeSettings, so run it after they are initialized.
+            scope.launch { checkVersionUpgrade(ctx) }.join()
+        } // word should be finished before anything else is started
 
         scope.launch { // do some uncritical work in background for faster startup
             SupportedEmojis.load(this@App)

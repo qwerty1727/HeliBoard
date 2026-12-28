@@ -67,6 +67,7 @@ public final class SystemBroadcastReceiver extends BroadcastReceiver {
         } else if (Intent.ACTION_USER_UNLOCKED.equals(intentAction)) {
             Log.i(TAG, "User has been unlocked");
             AppUpgradeKt.checkVersionUpgrade(context);
+            AppUpgradeKt.transferOldPinnedClips(context);
             ExpandableDictionaryUtils.INSTANCE.initUpToDateDicts(context);
         }
 

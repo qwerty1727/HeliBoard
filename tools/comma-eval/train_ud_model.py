@@ -185,42 +185,52 @@ def metric(prob, rows, thresholds):
 
 @torch.no_grad()
 def online_predict_one(net, row, thresholds, device):
-    """Simulate RussianCommaAutocorrect: type one word, inspect last three gaps,
-    apply inserted commas, then run one final EOS prediction."""
+    """Single-pass simulation of the production rolling GRU and comma feedback."""
     wi,i3,i4,_,other,first,_,_,n=row
     inserted=[False]*n
-    other=other[:n]
-    def infer(count, sentence_end=False):
-        words=wi[:count] + ([1] if sentence_end else [])
-        s3=i3[:count] + ([1] if sentence_end else [])
-        s4=i4[:count] + ([1] if sentence_end else [])
-        commas=inserted[:count]
-        c3=[bool(i>=3 and commas[i-3]) for i in range(count)]
-        if sentence_end:
-            c3.append(bool(count>=3 and commas[count-3]))
-        o=other[:count] + ([False] if sentence_end else [])
-        firsts=first[:count] + ([False] if sentence_end else [])
-        def tensor(v,dtype): return torch.tensor([v],dtype=dtype,device=device)
-        logits=net(tensor(words,torch.long),tensor(s3,torch.long),tensor(s4,torch.long),
-                   tensor(c3,torch.float32),tensor(o,torch.float32),
-                   tensor(firsts,torch.float32),tensor([True]*len(words),torch.bool))
-        return torch.sigmoid(logits[0]).cpu().numpy()
-    def eligible(prob, gap, newest):
-        for lag in range(3):
-            t=gap+lag
-            if t<=newest and t>=max(0,newest-2) and prob[t,lag]>=thresholds[lag]:
-                return True
-        return False
-    for count in range(2,n+1):
-        p=infer(count,False); newest=count-1
-        for gap in range(max(1,newest-2),count):
-            if not inserted[gap] and not other[gap] and eligible(p,gap,newest):
-                inserted[gap]=True
-    if n>=2:
-        p=infer(n,True); newest=n
-        for gap in range(max(1,newest-2),n):
-            if not inserted[gap] and not other[gap] and eligible(p,gap,newest):
-                inserted[gap]=True
+    xs=[]; probs=[]
+    h=torch.zeros((1,net.hidden),dtype=torch.float32,device=device)
+
+    def step(t, eos=False):
+        nonlocal h
+        word_id=1 if eos else wi[t]
+        s3_id=1 if eos else i3[t]
+        s4_id=1 if eos else i4[t]
+        comma3=bool(t>=3 and inserted[t-3])
+        o=False if eos else bool(other[t])
+        is_first=(t==0)
+        ids=lambda v: torch.tensor([v],dtype=torch.long,device=device)
+        x=torch.cat([
+            net.word(ids(word_id)),net.s3(ids(s3_id)),net.s4(ids(s4_id)),
+            torch.tensor([[float(comma3),float(o),float(is_first)]],device=device)
+        ],dim=-1)
+        joined=torch.cat([x,h],dim=-1)
+        z,r=torch.sigmoid(net.gate(joined)).chunk(2,dim=-1)
+        candidate=torch.tanh(net.state(torch.cat([x,r*h],dim=-1)))
+        h=h+z*(candidate-h)
+        zero=torch.zeros_like(x)
+        features=torch.cat([h,x,xs[-1] if xs else zero,
+                            xs[-2] if len(xs)>1 else zero],dim=-1)
+        p=torch.sigmoid(net.out(F.relu(net.mlp_layer(features))))[0].cpu().numpy()
+        xs.append(x); probs.append(p)
+
+        # Production checks only gaps in the newest three prediction rows.
+        if t>=1:
+            for gap in range(max(1,t-2),min(t,n-1)+1):
+                if inserted[gap] or other[gap]:
+                    continue
+                for lag in range(3):
+                    row_index=gap+lag
+                    if row_index<=t and row_index>=t-2:
+                        if probs[row_index][lag]>=thresholds[lag]:
+                            inserted[gap]=True
+                            break
+
+    # A word is processed when its following separator arrives.
+    # The final word is processed with EOS, not with a fictitious trailing space.
+    for t in range(n-1):
+        step(t,False)
+    step(n,True)
     return inserted
 
 @torch.no_grad()

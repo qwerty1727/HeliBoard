@@ -1,0 +1,331 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Train and evaluate the on-device Russian comma GRU on UD treebanks.
+
+Downloads UD_Russian-Taiga and UD_Russian-GSD, trains on train splits,
+selects thresholds on dev, and reports one untouched test split. The output
+binary uses the exact RCM1 format consumed by CommaModel.java.
+"""
+from __future__ import annotations
+import argparse, collections, json, math, os, random, struct, urllib.request
+from pathlib import Path
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+BASE = "https://raw.githubusercontent.com/UniversalDependencies/{repo}/master/{file}"
+IGNORED = set("«»\"'“”„()[]{}<>\x60´‘’")
+LAGS = 3
+MAGIC = 0x52434D31
+SEED = 1727
+
+def normalize(w: str) -> str:
+    w = w.lower().replace("ё", "е").replace("\u0300", "").replace("\u0301", "")
+    if any(c.isdigit() for c in w): return "<num>"
+    if not any("а" <= c <= "я" for c in w): return "<lat>"
+    x = w.replace("-", "")
+    if (len(x) >= 4 and sum(c == "х" for c in x) >= 2 and
+        all(c in "ахпыэ" for c in x)): return "хаха"
+    if w.startswith("хе") or w.startswith("хи"): return "хаха"
+    return w
+
+def parse_conllu(path: Path):
+    result, words, commas, others, pending_comma, pending_other = [], [], [], [], False, False
+    def flush():
+        nonlocal words, commas, others, pending_comma, pending_other
+        if len(words) >= 2:
+            result.append((words, commas, others))
+        words, commas, others = [], [], []
+        pending_comma = pending_other = False
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line:
+                flush(); continue
+            if line.startswith("#"): continue
+            cols = line.split("\t")
+            if len(cols) < 10 or "-" in cols[0] or "." in cols[0]: continue
+            form, upos = cols[1], cols[3]
+            if upos == "PUNCT" or form in {",", ".", "!", "?", ":", ";", "—", "–", "…"}:
+                if form == ",": pending_comma = True
+                elif any(ch not in IGNORED for ch in form): pending_other = True
+                continue
+            if not any(ch.isalpha() or ch.isdigit() for ch in form): continue
+            # Decimal commas are not sentence commas.
+            decimal = (pending_comma and words and words[-1][-1:].isdigit()
+                       and form[:1].isdigit())
+            words.append(normalize(form))
+            commas.append(bool(pending_comma and not decimal))
+            others.append(bool(pending_other))
+            pending_comma = pending_other = False
+        flush()
+    return result
+
+def download_corpus(root: Path):
+    root.mkdir(parents=True, exist_ok=True)
+    specs = {
+      "train": [("UD_Russian-Taiga", f"ru_taiga-ud-train-{x}.conllu") for x in "abcde"] +
+               [("UD_Russian-GSD", "ru_gsd-ud-train.conllu")],
+      "dev": [("UD_Russian-Taiga", "ru_taiga-ud-dev.conllu"),
+              ("UD_Russian-GSD", "ru_gsd-ud-dev.conllu")],
+      "test": [("UD_Russian-Taiga", "ru_taiga-ud-test.conllu"),
+               ("UD_Russian-GSD", "ru_gsd-ud-test.conllu")]
+    }
+    out = {}
+    for split, files in specs.items():
+        out[split] = []
+        for repo, name in files:
+            path = root / name
+            if not path.exists():
+                url = BASE.format(repo=repo, file=name)
+                print("download", url, flush=True)
+                urllib.request.urlretrieve(url, path)
+            out[split].extend(parse_conllu(path))
+        print(split, "sentences", len(out[split]), flush=True)
+    return out
+
+def vocabularies(train):
+    wc, s3c, s4c = collections.Counter(), collections.Counter(), collections.Counter()
+    for words, _, _ in train:
+        for w in words:
+            wc[w] += 1
+            s3c[w[-3:]] += 1
+            s4c[w[-4:]] += 1
+    words = ["<unk>", "<eos>"] + [w for w,_ in wc.most_common(49998) if w not in {"<unk>","<eos>"}]
+    s3 = ["<unk>", "<eos>"] + [w for w,_ in s3c.most_common(3998) if w not in {"<unk>","<eos>"}]
+    s4 = ["<unk>", "<eos>"] + [w for w,_ in s4c.most_common(8998) if w not in {"<unk>","<eos>"}]
+    return words, s3, s4
+
+class CommaNet(nn.Module):
+    def __init__(self, nv, n3, n4, dw=56, ds=24, hidden=512, mlp=512):
+        super().__init__()
+        self.dw,self.ds,self.hidden,self.mlp=dw,ds,hidden,mlp
+        self.word=nn.Embedding(nv,dw); self.s3=nn.Embedding(n3,ds); self.s4=nn.Embedding(n4,ds)
+        inp=dw+2*ds+3
+        self.gate=nn.Linear(inp+hidden,2*hidden)
+        self.state=nn.Linear(inp+hidden,hidden)
+        self.mlp_layer=nn.Linear(hidden+3*inp,mlp)
+        self.out=nn.Linear(mlp,3)
+    def forward(self, wi, i3, i4, comma, other, first, valid):
+        x=torch.cat([self.word(wi),self.s3(i3),self.s4(i4),
+                     comma.unsqueeze(-1),other.unsqueeze(-1),first.unsqueeze(-1)],-1)
+        b,t,_=x.shape; h=x.new_zeros((b,self.hidden)); outputs=[]
+        for k in range(t):
+            live=valid[:,k].unsqueeze(-1)
+            joined=torch.cat([x[:,k],h],-1)
+            gates=torch.sigmoid(self.gate(joined))
+            z,r=gates.chunk(2,-1)
+            candidate=torch.tanh(self.state(torch.cat([x[:,k],r*h],-1)))
+            hn=h+z*(candidate-h)
+            h=torch.where(live,hn,h)
+            parts=[h,x[:,k]]
+            for lag in (1,2):
+                parts.append(x[:,k-lag] if k>=lag else torch.zeros_like(x[:,k]))
+            outputs.append(self.out(F.relu(self.mlp_layer(torch.cat(parts,-1)))))
+        return torch.stack(outputs,1)
+
+def encode(data, maps, max_words=64):
+    wm,m3,m4=maps; rows=[]
+    for words, commas, others in data:
+        if len(words)>max_words: continue
+        n=len(words); wids=[wm.get(w,0) for w in words]+[1]
+        s3=[m3.get(w[-3:],0) for w in words]+[1]
+        s4=[m4.get(w[-4:],0) for w in words]+[1]
+        c=list(commas)+[False]; o=list(others)+[False]; first=[i==0 for i in range(n)]+[False]
+        c3=[bool(i>=3 and c[i-3]) for i in range(n+1)]
+        labels=[[0.0]*3 for _ in range(n+1)]; mask=[[False]*3 for _ in range(n+1)]
+        for t in range(n+1):
+            for lag in range(3):
+                g=t-lag
+                if 1<=g<n:
+                    labels[t][lag]=float(c[g]); mask[t][lag]=True
+        rows.append((wids,s3,s4,c3,o,first,labels,mask,n))
+    return rows
+
+def batches(rows, batch_size, shuffle):
+    ids=list(range(len(rows)))
+    if shuffle: random.shuffle(ids)
+    # Length buckets reduce padding without changing the examples.
+    ids.sort(key=lambda i: len(rows[i][0])//8)
+    chunks=[ids[i:i+batch_size] for i in range(0,len(ids),batch_size)]
+    if shuffle: random.shuffle(chunks)
+    for chunk in chunks:
+        rs=[rows[i] for i in chunk]; t=max(len(r[0]) for r in rs); b=len(rs)
+        def pad(col, fill=0, dtype=torch.long):
+            a=torch.full((b,t),fill,dtype=dtype)
+            for j,r in enumerate(rs): a[j,:len(r[col])]=torch.tensor(r[col],dtype=dtype)
+            return a
+        wi=pad(0); i3=pad(1); i4=pad(2); c=pad(3,dtype=torch.float32)
+        o=pad(4,dtype=torch.float32); first=pad(5,dtype=torch.float32)
+        valid=pad(0,1,dtype=torch.bool)
+        y=torch.zeros((b,t,3)); mask=torch.zeros((b,t,3),dtype=torch.bool)
+        for j,r in enumerate(rs):
+            n=len(r[0]); y[j,:n]=torch.tensor(r[6]); mask[j,:n]=torch.tensor(r[7])
+        yield wi,i3,i4,c,o,first,valid,y,mask
+
+def metric(prob, rows, thresholds):
+    tp=fp=fn=tn=exact=0
+    for p,r in zip(prob,rows):
+        n=r[8]; ok=True
+        for g in range(1,n):
+            got=any(p[g+lag,lag]>=thresholds[lag] for lag in range(3) if g+lag<=n)
+            want=bool(r[3][g-3]) if False else bool(r[6][g][0])
+            # Labels are stored at t=g, lag=0.
+            if want and got: tp+=1
+            elif got: fp+=1; ok=False
+            elif want: fn+=1; ok=False
+            else: tn+=1
+        exact+=int(ok)
+    pr=tp/max(1,tp+fp); rc=tp/max(1,tp+fn)
+    f07=1.49*pr*rc/max(1e-12,.49*pr+rc)
+    return {"precision":pr,"recall":rc,"f1":2*pr*rc/max(1e-12,pr+rc),
+            "f0.7":f07,"exact":exact,"sentences":len(rows),"tp":tp,"fp":fp,"fn":fn,"tn":tn}
+
+@torch.no_grad()
+def predict(net, rows, batch_size, device):
+    net.eval(); allp=[]
+    for batch in batches(rows,batch_size,False):
+        wi,i3,i4,c,o,first,valid,_,_=batch
+        logits=net(wi.to(device),i3.to(device),i4.to(device),c.to(device),o.to(device),
+                   first.to(device),valid.to(device))
+        probs=torch.sigmoid(logits).cpu().numpy()
+        for j in range(len(probs)): allp.append(probs[j])
+    # batches() sorts by length, so preserve row order using a dedicated single-row pass.
+    allp=[]
+    for r in rows:
+        batch=next(batches([r],1,False))
+        wi,i3,i4,c,o,first,valid,_,_=batch
+        p=torch.sigmoid(net(wi.to(device),i3.to(device),i4.to(device),c.to(device),
+                            o.to(device),first.to(device),valid.to(device)))[0].cpu().numpy()
+        allp.append(p)
+    return allp
+
+def tune(prob, rows, start):
+    th=list(start)
+    # Coordinate descent on the combined online-OR decision, using dev only.
+    for _ in range(3):
+        for lag in range(3):
+            best=(-1,None)
+            for value in [x/100 for x in range(50,100)]:
+                trial=th.copy(); trial[lag]=value
+                score=metric(prob,rows,trial)["f0.7"]
+                if score>best[0]: best=(score,value)
+            th[lag]=best[1]
+    return th
+
+def save_asset(path, net, vocabs, thresholds):
+    def i(v): return struct.pack(">i",int(v))
+    def f(v): return struct.pack(">f",float(v))
+    def vocab(v):
+        blob="\n".join(v).encode("utf-8")
+        return i(len(v))+i(len(blob))+blob
+    def matrix(a):
+        a=a.detach().cpu().float().numpy()
+        rows,cols=a.shape; out=bytearray(i(rows)+i(cols))
+        q=np.empty((rows,cols),dtype=np.int8)
+        for r in range(rows):
+            scale=max(float(np.max(np.abs(a[r])))/127.0,1e-12)
+            out.extend(f(scale))
+            q[r]=np.clip(np.rint(a[r]/scale),-127,127).astype(np.int8)
+        out.extend(q.tobytes())
+        return out
+    def bias(a): return b"".join(f(x) for x in a.detach().cpu().numpy())
+    dw,ds,h,m=net.dw,net.ds,net.hidden,net.mlp
+    inp=dw+2*ds+3
+    out=bytearray(i(MAGIC)+i(dw)+i(ds)+i(h)+i(m)+i(LAGS))
+    for x in thresholds: out.extend(f(x))
+    for v in vocabs: out.extend(vocab(v))
+    out.extend(matrix(net.word.weight)); out.extend(matrix(net.s3.weight)); out.extend(matrix(net.s4.weight))
+    out.extend(matrix(net.gate.weight)); out.extend(bias(net.gate.bias))
+    out.extend(matrix(net.state.weight)); out.extend(bias(net.state.bias))
+    out.extend(matrix(net.mlp_layer.weight)); out.extend(bias(net.mlp_layer.bias))
+    out.extend(matrix(net.out.weight)); out.extend(bias(net.out.bias))
+    path.write_bytes(out)
+
+def load_asset(path, device):
+    data=memoryview(path.read_bytes()); off=0
+    def ri():
+        nonlocal off; v=struct.unpack_from(">i",data,off)[0]; off+=4; return v
+    def rf():
+        nonlocal off; v=struct.unpack_from(">f",data,off)[0]; off+=4; return v
+    magic=ri()
+    if magic!=MAGIC: raise ValueError("baseline is not RCM1")
+    dw,ds,h,m,lags=ri(),ri(),ri(),ri(),ri()
+    th=[rf() for _ in range(lags)]
+    voc=[]
+    for _ in range(3):
+        count,n=ri(),ri(); voc.append(bytes(data[off:off+n]).decode("utf-8").split("\n")); off+=n
+        assert len(voc[-1])==count
+    net=CommaNet(len(voc[0]),len(voc[1]),len(voc[2]),dw,ds,h,m).to(device)
+    def matrix(layer):
+        nonlocal off
+        rows,cols=ri(),ri()
+        scales=[rf() for _ in range(rows)]
+        q=np.frombuffer(data[off:off+rows*cols],dtype=np.int8).copy().reshape(rows,cols); off+=rows*cols
+        a=q.astype(np.float32)*np.asarray(scales,dtype=np.float32)[:,None]
+        layer.weight.data.copy_(torch.from_numpy(a).to(device))
+    def bias(layer):
+        nonlocal off
+        a=np.array([rf() for _ in range(layer.bias.numel())],dtype=np.float32)
+        layer.bias.data.copy_(torch.from_numpy(a).to(device))
+    matrix(net.word); matrix(net.s3); matrix(net.s4); matrix(net.gate); bias(net.gate)
+    matrix(net.state); bias(net.state); matrix(net.mlp_layer); bias(net.mlp_layer)
+    matrix(net.out); bias(net.out)
+    if off!=len(data): raise ValueError("trailing bytes in baseline")
+    return net,voc,th
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--data",type=Path,default=Path("build/ud"))
+    ap.add_argument("--baseline",type=Path,default=Path("app/src/main/assets/ru_commas.bin"))
+    ap.add_argument("--out",type=Path,default=Path("build/candidate"))
+    ap.add_argument("--epochs",type=int,default=3); ap.add_argument("--batch-size",type=int,default=16)
+    ap.add_argument("--threads",type=int,default=2); ap.add_argument("--max-words",type=int,default=64)
+    args=ap.parse_args()
+    random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+    torch.set_num_threads(args.threads)
+    device=torch.device("cpu")
+    corpus=download_corpus(args.data)
+    train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]
+    vocabs=vocabularies(train_raw); maps=tuple({w:i for i,w in enumerate(v)} for v in vocabs)
+    train=encode(train_raw,maps,args.max_words); dev=encode(dev_raw,maps,args.max_words); test=encode(test_raw,maps,args.max_words)
+    print("encoded",{"train":len(train),"dev":len(dev),"test":len(test),
+                     "vocab":[len(v) for v in vocabs]},flush=True)
+    net=CommaNet(*(len(v) for v in vocabs)).to(device)
+    opt=torch.optim.AdamW(net.parameters(),lr=8e-4,weight_decay=1e-5)
+    for ep in range(args.epochs):
+        net.train(); loss_sum=0.; steps=0
+        for batch in batches(train,args.batch_size,True):
+            wi,i3,i4,c,o,first,valid,y,mask=batch
+            opt.zero_grad(set_to_none=True)
+            logits=net(wi,i3,i4,c,o,first,valid)
+            loss=F.binary_cross_entropy_with_logits(logits[mask],y[mask])
+            loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(),1.0)
+            opt.step(); loss_sum+=float(loss); steps+=1
+        print("epoch",ep+1,"loss",round(loss_sum/max(1,steps),5),flush=True)
+    dev_prob=predict(net,dev,args.batch_size,device)
+    thresholds=tune(dev_prob,dev,[.93,.80,.75])
+    print("candidate dev",json.dumps(metric(dev_prob,dev,thresholds)),"thresholds",thresholds,flush=True)
+    base,base_vocab,base_th=load_asset(args.baseline,device)
+    # Encode the same split using the baseline vocabulary for a fair comparison.
+    base_maps=tuple({w:i for i,w in enumerate(v)} for v in base_vocab)
+    base_dev=encode(dev_raw,base_maps,args.max_words); base_test=encode(test_raw,base_maps,args.max_words)
+    base_dev_prob=predict(base,base_dev,args.batch_size,device)
+    base_test_prob=predict(base,base_test,args.batch_size,device)
+    cand_test_prob=predict(net,test,args.batch_size,device)
+    print("baseline dev",json.dumps(metric(base_dev_prob,base_dev,base_th)),flush=True)
+    print("baseline test",json.dumps(metric(base_test_prob,base_test,base_th)),flush=True)
+    print("candidate test",json.dumps(metric(cand_test_prob,test,thresholds)),flush=True)
+    args.out.mkdir(parents=True,exist_ok=True)
+    save_asset(args.out/"ru_commas_candidate.bin",net,vocabs,thresholds)
+    report={"seed":SEED,"epochs":args.epochs,"thresholds":thresholds,
+            "vocab_sizes":[len(v) for v in vocabs],
+            "baseline_dev":metric(base_dev_prob,base_dev,base_th),
+            "baseline_test":metric(base_test_prob,base_test,base_th),
+            "candidate_dev":metric(dev_prob,dev,thresholds),
+            "candidate_test":metric(cand_test_prob,test,thresholds)}
+    (args.out/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+    print("candidate saved",args.out/"ru_commas_candidate.bin",flush=True)
+
+if __name__=="__main__": main()

@@ -1,0 +1,43 @@
+name: Train comma model candidate
+
+on:
+  push:
+    branches:
+      - chatgpt/comma-model-evaluation
+    paths:
+      - 'tools/comma-eval/train_ud_model.py'
+      - '.github/workflows/train-comma-candidate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: chatgpt/comma-model-evaluation
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install training dependencies
+        run: python -m pip install --upgrade pip numpy torch
+      - name: Train and compare against current model
+        run: |
+          python tools/comma-eval/train_ud_model.py \
+            --data build/ud \
+            --baseline app/src/main/assets/ru_commas.bin \
+            --out build/candidate \
+            --epochs 3 \
+            --batch-size 16 \
+            --threads 2
+      - name: Upload candidate and evaluation report
+        uses: actions/upload-artifact@v4
+        with:
+          name: comma-model-candidate
+          path: |
+            build/candidate/ru_commas_candidate.bin
+            build/candidate/metrics.json

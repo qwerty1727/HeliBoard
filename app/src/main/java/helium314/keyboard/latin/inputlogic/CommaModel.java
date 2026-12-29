@@ -40,31 +40,33 @@ final class CommaModel {
     CommaModel(InputStream stream) throws IOException {
         DataInputStream in = new DataInputStream(stream);
         if (in.readInt() != MAGIC) throw new IOException("not a comma model");
-        dw = in.readInt();
-        ds = in.readInt();
-        hidden = in.readInt();
-        mlp = in.readInt();
+        // sizes are checked before anything is allocated, so a damaged file can't exhaust the memory
+        dw = readSize(in, 1024);
+        ds = readSize(in, 1024);
+        hidden = readSize(in, 1024);
+        mlp = readSize(in, 1024);
         if (in.readInt() != LAGS) throw new IOException("unsupported comma model");
         for (int i = 0; i < LAGS; i++) thresholds[i] = in.readFloat();
         words = readVocabulary(in);
         suffixes3 = readVocabulary(in);
         suffixes4 = readVocabulary(in);
-        wordVectors = readMatrix(in);
-        suffix3Vectors = readMatrix(in);
-        suffix4Vectors = readMatrix(in);
-        gateWeights = readMatrix(in);
+        final int input = dw + 2 * ds + 3;
+        wordVectors = readMatrix(in, words.size(), dw);
+        suffix3Vectors = readMatrix(in, suffixes3.size(), ds);
+        suffix4Vectors = readMatrix(in, suffixes4.size(), ds);
+        gateWeights = readMatrix(in, 2 * hidden, input + hidden);
         gateBias = readFloats(in, gateWeights.length);
-        stateWeights = readMatrix(in);
+        stateWeights = readMatrix(in, hidden, input + hidden);
         stateBias = readFloats(in, stateWeights.length);
-        mlpWeights = readMatrix(in);
+        mlpWeights = readMatrix(in, mlp, hidden + LAGS * input);
         mlpBias = readFloats(in, mlpWeights.length);
-        outWeights = readMatrix(in);
+        outWeights = readMatrix(in, LAGS, mlp);
         outBias = readFloats(in, outWeights.length);
     }
 
     private static Map<String, Integer> readVocabulary(DataInputStream in) throws IOException {
-        int count = in.readInt();
-        byte[] blob = new byte[in.readInt()];
+        int count = readSize(in, 200_000);
+        byte[] blob = new byte[readSize(in, 8_000_000)];
         in.readFully(blob);
         String[] items = new String(blob, StandardCharsets.UTF_8).split("\n", -1);
         if (items.length != count) throw new IOException("broken vocabulary");
@@ -79,9 +81,15 @@ final class CommaModel {
         return result;
     }
 
-    private static float[][] readMatrix(DataInputStream in) throws IOException {
-        int rows = in.readInt();
-        int columns = in.readInt();
+    private static int readSize(DataInputStream in, int max) throws IOException {
+        final int size = in.readInt();
+        if (size <= 0 || size > max) throw new IOException("broken comma model: size " + size);
+        return size;
+    }
+
+    private static float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
+        if (in.readInt() != rows || in.readInt() != columns)
+            throw new IOException("broken comma model: unexpected matrix shape");
         float[] scales = readFloats(in, rows);
         float[][] result = new float[rows][columns];
         byte[] row = new byte[columns];

@@ -41,7 +41,7 @@ public final class RussianCommaAutocorrect {
     private static int sGeneration;
     private static int sFailures;
 
-    private static final class Word {
+    static final class Word {
         final int start;
         final int end;
         boolean comma;
@@ -161,7 +161,14 @@ public final class RussianCommaAutocorrect {
         return i > 0 && NUMBER_SUFFIXES.indexOf(text.charAt(i)) >= 0 && Character.isDigit(text.charAt(i - 1));
     }
 
-    private static List<Word> split(String text, int from, int to) {
+    /** The separator in "12,5" or "3.14" belongs to the number. */
+    private static boolean isInsideNumber(String text, int i) {
+        final char c = text.charAt(i);
+        return (c == ',' || c == '.') && i > 0 && i + 1 < text.length()
+                && Character.isDigit(text.charAt(i - 1)) && Character.isDigit(text.charAt(i + 1));
+    }
+
+    static List<Word> split(String text, int from, int to) {
         List<Word> words = new ArrayList<>();
         boolean comma = false;
         boolean other = false;
@@ -171,7 +178,8 @@ public final class RussianCommaAutocorrect {
             if (isWordChar(c)) {
                 int end = i + 1;
                 while (end < to && (isWordChar(text.charAt(end))
-                        || text.charAt(end) == '-' && end + 1 < to && isWordChar(text.charAt(end + 1)))) {
+                        || text.charAt(end) == '-' && end + 1 < to && isWordChar(text.charAt(end + 1))
+                        || isInsideNumber(text, end))) {
                     end++;
                 }
                 if (end < to && isNumberSuffix(text, end)) end++;
@@ -240,7 +248,7 @@ public final class RussianCommaAutocorrect {
         int start = end;
         while (start > 0) {
             char c = text.charAt(start - 1);
-            if (c == '\n' || SENTENCE_END.indexOf(c) >= 0) break;
+            if (c == '\n' || SENTENCE_END.indexOf(c) >= 0 && !isInsideNumber(text, start - 1)) break;
             start--;
         }
         List<Word> words = split(text, start, end);

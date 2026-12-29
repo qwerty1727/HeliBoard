@@ -4,6 +4,7 @@ package helium314.keyboard.latin.inputlogic
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class CommaModelTest {
     private val model = File("src/main/assets/ru_commas.bin").inputStream().buffered().use { CommaModel(it) }
@@ -31,6 +32,18 @@ class CommaModelTest {
     @Test fun commasAroundLaughter() {
         assertEquals(listOf(3), commas("это было сильно хахаха", true))
         assertEquals(listOf(1), commas("хахаха помнишь", true))
+    }
+
+    @Test fun decimalNumberIsOneWord() {
+        for (text in listOf("скидка 12,5% сегодня", "версия 3.14 вышла", "это 4% всего"))
+            assertEquals(3, RussianCommaAutocorrect.split(text, 0, text.length).size, text)
+        assertEquals(3, RussianCommaAutocorrect.split("пять 2, 3", 0, 9).size)
+    }
+
+    @Test fun damagedModelIsRejected() {
+        // magic, then an absurd size that must not be allocated
+        val header = java.nio.ByteBuffer.allocate(8).putInt(0x52434D31).putInt(Int.MAX_VALUE).array()
+        assertFailsWith<java.io.IOException> { CommaModel(header.inputStream()) }
     }
 
     @Test fun olderStepIsStillChecked() {

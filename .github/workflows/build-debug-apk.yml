@@ -37,3 +37,47 @@ jobs:
           name: reports
           path: '*/build/reports'
         if: ${{ failure() }}
+
+  release:
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      - name: Build with Gradle
+        run: chmod +x gradlew && ./gradlew assembleRelease
+
+      # The key lives only in the repository secrets. Without it the build is checked but nothing is published.
+      - name: Sign APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::KEYSTORE_BASE64 / KEYSTORE_PASSWORD secrets are not set, no release APK is published"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir signed
+          "$tools/zipalign" -p -f 4 app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias keyboard \
+            --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false \
+            --out signed/HeliBoard-release.apk "$RUNNER_TEMP/aligned.apk"
+          rm "$RUNNER_TEMP/release.p12"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HeliBoard-release
+          path: signed/HeliBoard-release.apk
+          if-no-files-found: ignore

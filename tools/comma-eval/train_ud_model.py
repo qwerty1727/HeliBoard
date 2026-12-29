@@ -133,14 +133,14 @@ def encode(data, maps, max_words=64, use_gold_context=True):
         s3=[m3.get(w[-3:],0) for w in words]+[1]
         s4=[m4.get(w[-4:],0) for w in words]+[1]
         c=list(commas)+[False]; o=list(others)+[False]; first=[i==0 for i in range(n)]+[False]
-        c3=[bool(use_gold_context and i>=3 and c[i-3]) for i in range(n+1)]
+        c3=[bool(i>=3 and c[i-3]) for i in range(n+1)]
         labels=[[0.0]*3 for _ in range(n+1)]; mask=[[False]*3 for _ in range(n+1)]
         for t in range(n+1):
             for lag in range(3):
                 g=t-lag
                 if 1<=g<n:
                     labels[t][lag]=float(c[g]); mask[t][lag]=True
-        rows.append((wids,s3,s4,c3,o,first,labels,mask,n))
+        rows.append((wids,s3,s4,c3,o,first,labels,mask,n,c))
     return rows
 
 def batches(rows, batch_size, shuffle):
@@ -186,7 +186,7 @@ def metric(prob, rows, thresholds):
 @torch.no_grad()
 def online_predict_one(net, row, thresholds, device):
     """Single-pass simulation of the production rolling GRU and comma feedback."""
-    wi,i3,i4,_,other,first,_,_,n=row
+    wi,i3,i4,gold_comma3,other,first,_,_,n,gold_commas=row
     inserted=[False]*n
     xs=[]; probs=[]
     h=torch.zeros((1,net.hidden),dtype=torch.float32,device=device)
@@ -196,7 +196,7 @@ def online_predict_one(net, row, thresholds, device):
         word_id=1 if eos else wi[t]
         s3_id=1 if eos else i3[t]
         s4_id=1 if eos else i4[t]
-        comma3=bool(t>=3 and inserted[t-3])
+        comma3=bool(gold_comma3[t] or (t>=3 and inserted[t-3]))
         o=False if eos else bool(other[t])
         is_first=(t==0)
         ids=lambda v: torch.tensor([v],dtype=torch.long,device=device)
@@ -217,12 +217,12 @@ def online_predict_one(net, row, thresholds, device):
         # Production checks only gaps in the newest three prediction rows.
         if check and t>=1:
             for gap in range(max(1,t-2),min(t,n-1)+1):
-                if inserted[gap] or other[gap]:
+                if inserted[gap] or gold_commas[gap] or other[gap]:
                     continue
                 for lag in range(3):
                     row_index=gap+lag
                     if row_index<=t and row_index>=t-2:
-                        if probs[row_index][lag]>=thresholds[lag]:
+                        if probs[row_index][lag]>thresholds[lag]:
                             inserted[gap]=True
                             break
 

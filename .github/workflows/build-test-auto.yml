@@ -1,4 +1,7 @@
 name: Test build
+
+permissions:
+  contents: read
 # builds only for a single abi and does not produce an APK
 
 on:

@@ -302,7 +302,7 @@ def main():
     corpus=download_corpus(args.data)
     train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]
     vocabs=vocabularies(train_raw); maps=tuple({w:i for i,w in enumerate(v)} for v in vocabs)
-    train=encode(train_raw,maps,args.max_words); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
+    train=encode(train_raw,maps,args.max_words,use_gold_context=False); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
     print("encoded",{"train":len(train),"dev":len(dev),"test":len(test),
                      "vocab":[len(v) for v in vocabs]},flush=True)
     base,base_vocab,base_th=load_asset(args.baseline,device)
@@ -339,7 +339,8 @@ def main():
     report={"seed":SEED,"epochs":args.epochs,"thresholds":thresholds,
             "vocab_sizes":[len(v) for v in vocabs],
             "baseline_dev":metric(base_dev_prob,base_dev,base_th),
-            "baseline_test":metric(base_test_prob,base_test,base_thresholds),\n            "baseline_thresholds":base_thresholds,
+            "baseline_test":metric(base_test_prob,base_test,base_thresholds),
+            "baseline_thresholds":base_thresholds,
             "candidate_dev":metric(dev_prob,dev,thresholds),
             "candidate_test":metric(cand_test_prob,test,thresholds)}
     (args.out/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")

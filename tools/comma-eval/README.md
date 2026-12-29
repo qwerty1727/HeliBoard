@@ -4,7 +4,7 @@ This is an experimental, AI-assisted evaluation scaffold. It does not change the
 
 ## Diagnostic corpus
 
-`app/src/test/resources/comma-eval/cases.tsv` contains manually authored Russian examples covering introductory phrases, subordinate clauses, enumerations, conversational text, technical text, decimals, and negative cases where no comma is required. It is a small diagnostic set, not a representative estimate of real-world quality and not a standalone model-selection criterion.
+`app/src/test/resources/comma-eval/cases.tsv` contains 74 manually authored Russian examples covering introductory phrases, subordinate clauses, enumerations, conversational text, technical text, decimals, and negative cases where no comma is required. It is a small diagnostic set, not a representative estimate of real-world quality and not a standalone model-selection criterion.
 
 ## Human-written Russian data
 

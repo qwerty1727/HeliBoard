@@ -165,24 +165,6 @@ def batches(rows, batch_size, shuffle):
             n=len(r[0]); y[j,:n]=torch.tensor(r[6]); mask[j,:n]=torch.tensor(r[7])
         yield wi,i3,i4,c,o,first,valid,y,mask
 
-def metric(prob, rows, thresholds):
-    tp=fp=fn=tn=exact=0
-    for p,r in zip(prob,rows):
-        n=r[8]; ok=True
-        for g in range(1,n):
-            got=any(p[g+lag,lag]>=thresholds[lag] for lag in range(3) if g+lag<=n)
-            want=bool(r[3][g-3]) if False else bool(r[6][g][0])
-            # Labels are stored at t=g, lag=0.
-            if want and got: tp+=1
-            elif got: fp+=1; ok=False
-            elif want: fn+=1; ok=False
-            else: tn+=1
-        exact+=int(ok)
-    pr=tp/max(1,tp+fp); rc=tp/max(1,tp+fn)
-    f07=1.49*pr*rc/max(1e-12,.49*pr+rc)
-    return {"precision":pr,"recall":rc,"f1":2*pr*rc/max(1e-12,pr+rc),
-            "f0.7":f07,"exact":exact,"sentences":len(rows),"tp":tp,"fp":fp,"fn":fn,"tn":tn}
-
 @torch.no_grad()
 def online_predict_one(net, row, thresholds, device):
     """Single-pass simulation of the production rolling GRU and comma feedback."""

@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * A small neural network (GRU) that predicts where Russian text needs commas.
@@ -25,6 +26,9 @@ final class CommaModel {
     static final int LAGS = 3;
 
     private static final int MAGIC = 0x52434D31;
+    /** "ахаха", "хпхпх", "хехе"... are one word for the model. Must match the training script. */
+    private static final Pattern LAUGHTER =
+            Pattern.compile("(?=(?:[^х]*х){2})[ахпыэ]{4,}|(?:хи){2,}х?|(?:хе){2,}х?");
 
     private final int dw, ds, hidden, mlp;
     final float[] thresholds = new float[LAGS];
@@ -99,7 +103,9 @@ final class CommaModel {
             if (c >= 'а' && c <= 'я') cyrillic = true;
             if (c != '\u0300' && c != '\u0301') result.append(c);
         }
-        return cyrillic ? result.toString() : "<lat>";
+        if (!cyrillic) return "<lat>";
+        final String normalized = result.toString();
+        return LAUGHTER.matcher(normalized.replace("-", "")).matches() ? "хаха" : normalized;
     }
 
     private static int lookup(Map<String, Integer> map, String key) {
@@ -112,9 +118,18 @@ final class CommaModel {
     }
 
     private static float dot(float[] a, float[] b) {
-        float sum = 0;
-        for (int i = 0; i < a.length; i++) sum += a[i] * b[i];
-        return sum;
+        // four independent sums let the CPU overlap the additions, several times faster
+        float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        final int n = a.length;
+        int i = 0;
+        for (; i + 3 < n; i += 4) {
+            s0 += a[i] * b[i];
+            s1 += a[i + 1] * b[i + 1];
+            s2 += a[i + 2] * b[i + 2];
+            s3 += a[i + 3] * b[i + 3];
+        }
+        for (; i < n; i++) s0 += a[i] * b[i];
+        return s0 + s1 + s2 + s3;
     }
 
     private static float sigmoid(float x) {

@@ -20,8 +20,8 @@ import helium314.keyboard.latin.RichInputConnection;
  * Russian automatic comma insertion with a small on-device neural network ({@link CommaModel}).
  * <p>
  * After each space it may add a comma before one of the last three words. After . ! ? it looks
- * at the finished sentence once more. Backspace right after an insertion removes the commas,
- * and a removed comma is not offered again.
+ * at the finished sentence once more. A comma the user deleted is not offered again.
+ * Backspace has no special meaning after an insertion.
  */
 public final class RussianCommaAutocorrect {
 
@@ -33,6 +33,7 @@ public final class RussianCommaAutocorrect {
     private static final String SENTENCE_END = ".!?…";
     /** Punctuation the model does not see at all. */
     private static final String IGNORED = "«»\"'“”„()[]{}<>`´‘’";
+    private static final String NUMBER_SUFFIXES = "%°₽$€";
 
     private static volatile CommaModel sModel;
     private static boolean sLoading;
@@ -155,6 +156,11 @@ public final class RussianCommaAutocorrect {
     }
 
     /** Words of the sentence which starts at {@code from} and ends before {@code to}. */
+    /** "4%" or "20°" is one word, a comma may follow it. */
+    private static boolean isNumberSuffix(String text, int i) {
+        return i > 0 && NUMBER_SUFFIXES.indexOf(text.charAt(i)) >= 0 && Character.isDigit(text.charAt(i - 1));
+    }
+
     private static List<Word> split(String text, int from, int to) {
         List<Word> words = new ArrayList<>();
         boolean comma = false;
@@ -168,6 +174,7 @@ public final class RussianCommaAutocorrect {
                         || text.charAt(end) == '-' && end + 1 < to && isWordChar(text.charAt(end + 1)))) {
                     end++;
                 }
+                if (end < to && isNumberSuffix(text, end)) end++;
                 Word word = new Word(i, end);
                 word.comma = comma && !words.isEmpty();
                 word.other = other && !words.isEmpty();
@@ -227,7 +234,7 @@ public final class RussianCommaAutocorrect {
         }
         if (end == 0) return false;
         final char last = text.charAt(end - 1);
-        if (!isWordChar(last) && IGNORED.indexOf(last) < 0) return false;
+        if (!isWordChar(last) && IGNORED.indexOf(last) < 0 && !isNumberSuffix(text, end - 1)) return false;
         if (!sentenceEnd && !space) return false;
 
         int start = end;

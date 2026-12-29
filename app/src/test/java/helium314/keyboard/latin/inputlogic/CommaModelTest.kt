@@ -21,6 +21,13 @@ class CommaModelTest {
 
     @Test fun noCommaInQuestion() = assertEquals(emptyList(), commas("ты когда придёшь домой", true))
 
+    @Test fun laughterIsOneWord() {
+        for (word in listOf("хахаха", "Ахах", "хпхпхпх", "ха-ха", "хехе"))
+            assertEquals("хаха", CommaModel.normalize(word), word)
+        for (word in listOf("пах", "паха", "хата", "эхо"))
+            assertEquals(word, CommaModel.normalize(word))
+    }
+
     @Test fun olderStepIsStillChecked() {
         val p = Array(4) { FloatArray(CommaModel.LAGS) }
         p[2][0] = 0.99f

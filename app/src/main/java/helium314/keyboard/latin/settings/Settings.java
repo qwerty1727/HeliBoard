@@ -36,6 +36,7 @@ import helium314.keyboard.latin.utils.DeviceProtectedUtils;
 import helium314.keyboard.latin.utils.FoldableUtils;
 import helium314.keyboard.latin.utils.KtxKt;
 import helium314.keyboard.latin.utils.LayoutType;
+import helium314.keyboard.latin.inputlogic.RussianCommaAutocorrect;
 import helium314.keyboard.latin.utils.Log;
 import helium314.keyboard.latin.utils.ResourceUtils;
 import helium314.keyboard.latin.utils.RunInLocaleKt;
@@ -265,6 +266,9 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public void onSharedPreferenceChanged(final SharedPreferences prefs, final String key) {
         if (key != null && !reloadOnChanged(key))
             return;
+        // free the comma model right away, not only at the next separator
+        if (PREF_RUSSIAN_COMMAS.equals(key) && "off".equals(prefs.getString(key, Defaults.PREF_RUSSIAN_COMMAS)))
+            RussianCommaAutocorrect.unload();
         mSettingsValuesLock.lock();
         try {
             if (mSettingsValues == null) {

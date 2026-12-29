@@ -17,6 +17,9 @@ object ExpandableDictionaryUtils {
     // read and changed by the startup coroutine, dictionary loading and content observers
     private val upToDateDicts: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
+    // types invalidated since process start, the startup scan must not mark their files as up to date again
+    private val invalidatedTypes: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
     /** fill with dicts from file system, so we don't recreate on app start (misses changes that were made while different keyboard were active) */
     fun initUpToDateDicts(context: Context) {
         // listFiles() returns null while the storage is still locked after a reboot
@@ -30,8 +33,15 @@ object ExpandableDictionaryUtils {
             files.forEach { if (it.name.startsWith(UserBinaryDictionary.NAME)) it.deleteRecursively() }
         if (!prefs.getBoolean(Settings.PREF_USE_APPS, Defaults.PREF_USE_APPS))
             files.forEach { if (it.name.startsWith(AppsBinaryDictionary.NAME)) it.deleteRecursively() }
-        upToDateDicts.addAll(files.map { it.nameWithoutExtension })
+        markFound(files.map { it.nameWithoutExtension })
     }
+
+    @Synchronized
+    private fun markFound(names: List<String>) {
+        upToDateDicts.addAll(names.filterNot { name -> invalidatedTypes.any { name.startsWith(it) } })
+    }
+
+    internal fun isUpToDate(dictName: String) = dictName in upToDateDicts
 
     @JvmStatic
     fun setHasUpdated(dict: ExpandableBinaryDictionary) {
@@ -42,9 +52,11 @@ object ExpandableDictionaryUtils {
     @JvmStatic
     fun needsUpdate(dict: ExpandableBinaryDictionary) = dict !is UserHistoryDictionary && !upToDateDicts.contains(dict.dictName)
 
+    @Synchronized
     fun setNeedsUpdate(typeName: String) {
         if (DebugFlags.DEBUG_ENABLED)
             Log.d("ExpandableDictionaryUtils", "Dictionary \"$typeName\" needs update")
+        invalidatedTypes.add(typeName)
         upToDateDicts.removeAll { it.startsWith(typeName) }
     }
 }

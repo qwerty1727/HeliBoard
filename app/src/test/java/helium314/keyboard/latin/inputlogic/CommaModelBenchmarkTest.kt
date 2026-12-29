@@ -61,6 +61,9 @@ class CommaModelBenchmarkTest {
     }
 
     private fun evaluate(case: Case): Pair<Counts, String?> {
+        // Each TSV row is an independent sentence; never let a shared prefix reuse
+        // recurrent state from the previous row.
+        model.reset()
         val sourceWords = RussianCommaAutocorrect.split(case.input, 0, case.input.length)
         val expectedWords = RussianCommaAutocorrect.split(case.expected, 0, case.expected.length)
         assertEquals(sourceWords.size, expectedWords.size, "Token count differs: ${case.input}")

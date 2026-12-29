@@ -8,6 +8,7 @@ The benchmark combines two small, explicitly diagnostic sets:
 
 - `cases.tsv`: 74 short examples covering introductory phrases, subordinate clauses, enumerations, conversational text, technical text, decimals, and negative cases.
 - `complex-stress.tsv`: 30 longer and structurally harder examples, including nested subordinate clauses, parenthetical phrases, conjunctions, lists, and contrastive constructions.
+- `user-sample.tsv`: 18 anonymized punctuation-only samples based on text supplied in the conversation, including introductory phrases, subordinate clauses, lists, and decimals.
 
 Both sets were drafted with AI assistance and checked against Russian punctuation references. They have **not** been independently reviewed by a human linguist or a panel of native speakers. They are not a representative estimate of real-world quality and must not be used as the sole model-selection criterion.
 
@@ -35,7 +36,7 @@ The filter preserves decimal commas such as `12,5`, removes sentence commas from
 
 ## Running the benchmark
 
-Run `CommaModelBenchmarkTest` in the app module. It loads the packaged model and both diagnostic corpora, simulates the model's rolling three-word prediction window, and reports precision, recall, F1, exact-sentence accuracy, and mismatches by category. It is diagnostic rather than a brittle pass/fail quality gate.
+Run `CommaModelBenchmarkTest` in the app module. It loads the packaged model and all three diagnostic corpora, simulates the model's rolling three-word prediction window, and reports precision, recall, F1, exact-sentence accuracy, and mismatches by category. It is diagnostic rather than a brittle pass/fail quality gate.
 
 An optional human-written TSV can be added with environment variable `COMMA_EVAL_TSV`. The test exercises `CommaModel` and the production threshold decision, not Android editor callbacks or actual text replacement. End-to-end typing, deletion, and latency still require device testing.
 

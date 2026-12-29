@@ -7,7 +7,7 @@ selects thresholds on dev, and reports one untouched test split. The output
 binary uses the exact RCM1 format consumed by CommaModel.java.
 """
 from __future__ import annotations
-import argparse, collections, json, math, os, random, struct, urllib.request
+import argparse, collections, json, math, os, random, re, struct, urllib.request
 from pathlib import Path
 import numpy as np
 import torch
@@ -125,7 +125,7 @@ class CommaNet(nn.Module):
             outputs.append(self.out(F.relu(self.mlp_layer(torch.cat(parts,-1)))))
         return torch.stack(outputs,1)
 
-def encode(data, maps, max_words=64):
+def encode(data, maps, max_words=64, use_gold_context=True):
     wm,m3,m4=maps; rows=[]
     for words, commas, others in data:
         if len(words)>max_words: continue
@@ -133,7 +133,7 @@ def encode(data, maps, max_words=64):
         s3=[m3.get(w[-3:],0) for w in words]+[1]
         s4=[m4.get(w[-4:],0) for w in words]+[1]
         c=list(commas)+[False]; o=list(others)+[False]; first=[i==0 for i in range(n)]+[False]
-        c3=[bool(i>=3 and c[i-3]) for i in range(n+1)]
+        c3=[bool(use_gold_context and i>=3 and c[i-3]) for i in range(n+1)]
         labels=[[0.0]*3 for _ in range(n+1)]; mask=[[False]*3 for _ in range(n+1)]
         for t in range(n+1):
             for lag in range(3):
@@ -158,7 +158,7 @@ def batches(rows, batch_size, shuffle):
             return a
         wi=pad(0); i3=pad(1); i4=pad(2); c=pad(3,dtype=torch.float32)
         o=pad(4,dtype=torch.float32); first=pad(5,dtype=torch.float32)
-        valid=pad(0,1,dtype=torch.bool)
+        valid=torch.zeros((b,t),dtype=torch.bool)\n        for j,r in enumerate(rs): valid[j,:len(r[0])]=True
         y=torch.zeros((b,t,3)); mask=torch.zeros((b,t,3),dtype=torch.bool)
         for j,r in enumerate(rs):
             n=len(r[0]); y[j,:n]=torch.tensor(r[6]); mask[j,:n]=torch.tensor(r[7])
@@ -289,7 +289,7 @@ def main():
     corpus=download_corpus(args.data)
     train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]
     vocabs=vocabularies(train_raw); maps=tuple({w:i for i,w in enumerate(v)} for v in vocabs)
-    train=encode(train_raw,maps,args.max_words); dev=encode(dev_raw,maps,args.max_words); test=encode(test_raw,maps,args.max_words)
+    train=encode(train_raw,maps,args.max_words); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
     print("encoded",{"train":len(train),"dev":len(dev),"test":len(test),
                      "vocab":[len(v) for v in vocabs]},flush=True)
     net=CommaNet(*(len(v) for v in vocabs)).to(device)
@@ -310,7 +310,7 @@ def main():
     base,base_vocab,base_th=load_asset(args.baseline,device)
     # Encode the same split using the baseline vocabulary for a fair comparison.
     base_maps=tuple({w:i for i,w in enumerate(v)} for v in base_vocab)
-    base_dev=encode(dev_raw,base_maps,args.max_words); base_test=encode(test_raw,base_maps,args.max_words)
+    base_dev=encode(dev_raw,base_maps,args.max_words,use_gold_context=False); base_test=encode(test_raw,base_maps,args.max_words,use_gold_context=False)
     base_dev_prob=predict(base,base_dev,args.batch_size,device)
     base_test_prob=predict(base,base_test,args.batch_size,device)
     cand_test_prob=predict(net,test,args.batch_size,device)

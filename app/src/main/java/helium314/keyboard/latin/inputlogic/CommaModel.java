@@ -31,6 +31,8 @@ final class CommaModel {
     private static final int MAGIC = 0x52434D31;
     /** Bound individual matrices so malformed model files cannot request huge allocations. */
     private static final long MAX_MATRIX_FLOATS = 8_000_000L;
+    private static final int MAX_VOCAB_ENTRIES = 100_000;
+    private static final int MAX_VOCAB_BYTES = 2_000_000;
     /** Bound the total decoded matrix payload as well as each individual matrix. */
     private static final long MAX_TOTAL_MATRIX_FLOATS = 6_000_000L;
     private long matrixFloatsRead;
@@ -78,8 +80,8 @@ final class CommaModel {
     }
 
     private static Map<String, Integer> readVocabulary(DataInputStream in) throws IOException {
-        int count = readSize(in, 200_000);
-        byte[] blob = new byte[readSize(in, 8_000_000)];
+        int count = readSize(in, MAX_VOCAB_ENTRIES);
+        byte[] blob = new byte[readSize(in, MAX_VOCAB_BYTES)];
         in.readFully(blob);
         final String decoded;
         try {

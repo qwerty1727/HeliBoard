@@ -46,6 +46,18 @@ class CommaModelTest {
         assertFailsWith<java.io.IOException> { CommaModel(header.inputStream()) }
     }
 
+
+    @Test fun nonFiniteThresholdIsRejected() {
+        val bytes = File("src/main/assets/ru_commas.bin").readBytes()
+        java.nio.ByteBuffer.wrap(bytes).putFloat(24, Float.NaN)
+        assertFailsWith<java.io.IOException> { CommaModel(bytes.inputStream()) }
+    }
+
+    @Test fun trailingModelDataIsRejected() {
+        val bytes = File("src/main/assets/ru_commas.bin").readBytes() + byteArrayOf(1)
+        assertFailsWith<java.io.IOException> { CommaModel(bytes.inputStream()) }
+    }
+
     @Test fun olderStepIsStillChecked() {
         val p = Array(4) { FloatArray(CommaModel.LAGS) }
         p[2][0] = 0.99f

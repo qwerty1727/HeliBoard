@@ -22,8 +22,14 @@ class CommaModelBenchmarkTest {
 
     @Test
     fun reportManualCorpusBaseline() {
-        val cases = javaClass.getResourceAsStream("/comma-eval/cases.tsv")!!
-            .bufferedReader(Charsets.UTF_8).use { readCases(it) }.toMutableList()
+        val corpusResources = listOf(
+            "/comma-eval/cases.tsv",
+            "/comma-eval/complex-stress.tsv"
+        )
+        val cases = corpusResources.flatMap { resource ->
+            javaClass.getResourceAsStream(resource)!!
+                .bufferedReader(Charsets.UTF_8).use { readCases(it) }
+        }.toMutableList()
         System.getenv("COMMA_EVAL_TSV")?.takeIf { it.isNotBlank() }?.let { path ->
             cases += File(path).bufferedReader(Charsets.UTF_8).use { readCases(it) }
         }

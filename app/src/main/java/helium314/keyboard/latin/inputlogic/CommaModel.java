@@ -5,6 +5,9 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -26,6 +29,8 @@ final class CommaModel {
     static final int LAGS = 3;
 
     private static final int MAGIC = 0x52434D31;
+    /** Bound individual matrices so malformed model files cannot request huge allocations. */
+    private static final long MAX_MATRIX_FLOATS = 8_000_000L;
     /** "ахаха", "хпхпх", "хехе"... are one word for the model. Must match the training script. */
     private static final Pattern LAUGHTER =
             Pattern.compile("(?=(?:[^х]*х){2})[ахпыэ]{4,}|(?:хи){2,}х?|(?:хе){2,}х?");
@@ -46,7 +51,11 @@ final class CommaModel {
         hidden = readSize(in, 1024);
         mlp = readSize(in, 1024);
         if (in.readInt() != LAGS) throw new IOException("unsupported comma model");
-        for (int i = 0; i < LAGS; i++) thresholds[i] = in.readFloat();
+        for (int i = 0; i < LAGS; i++) {
+            thresholds[i] = in.readFloat();
+            if (!Float.isFinite(thresholds[i]) || thresholds[i] <= 0f || thresholds[i] >= 1f)
+                throw new IOException("broken comma model: invalid threshold");
+        }
         words = readVocabulary(in);
         suffixes3 = readVocabulary(in);
         suffixes4 = readVocabulary(in);
@@ -62,22 +71,38 @@ final class CommaModel {
         mlpBias = readFloats(in, mlpWeights.length);
         outWeights = readMatrix(in, LAGS, mlp);
         outBias = readFloats(in, outWeights.length);
+        if (in.read() != -1) throw new IOException("broken comma model: trailing data");
     }
 
     private static Map<String, Integer> readVocabulary(DataInputStream in) throws IOException {
         int count = readSize(in, 200_000);
         byte[] blob = new byte[readSize(in, 8_000_000)];
         in.readFully(blob);
-        String[] items = new String(blob, StandardCharsets.UTF_8).split("\n", -1);
+        final String decoded;
+        try {
+            decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(blob)).toString();
+        } catch (CharacterCodingException e) {
+            throw new IOException("broken vocabulary: invalid UTF-8", e);
+        }
+        String[] items = decoded.split("\\n", -1);
         if (items.length != count) throw new IOException("broken vocabulary");
         Map<String, Integer> map = new HashMap<>(count * 2);
-        for (int i = 0; i < count; i++) map.put(items[i], i);
+        for (int i = 0; i < count; i++) {
+            if (items[i].isEmpty() || map.put(items[i], i) != null)
+                throw new IOException("broken vocabulary: empty or duplicate entry");
+        }
         return map;
     }
 
     private static float[] readFloats(DataInputStream in, int count) throws IOException {
         float[] result = new float[count];
-        for (int i = 0; i < count; i++) result[i] = in.readFloat();
+        for (int i = 0; i < count; i++) {
+            result[i] = in.readFloat();
+            if (!Float.isFinite(result[i])) throw new IOException("broken comma model: non-finite value");
+        }
         return result;
     }
 
@@ -90,12 +115,18 @@ final class CommaModel {
     private static float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
         if (in.readInt() != rows || in.readInt() != columns)
             throw new IOException("broken comma model: unexpected matrix shape");
+        if ((long) rows * columns > MAX_MATRIX_FLOATS)
+            throw new IOException("broken comma model: matrix too large");
         float[] scales = readFloats(in, rows);
         float[][] result = new float[rows][columns];
         byte[] row = new byte[columns];
         for (int r = 0; r < rows; r++) {
             in.readFully(row);
-            for (int c = 0; c < columns; c++) result[r][c] = row[c] * scales[r];
+            for (int c = 0; c < columns; c++) {
+                result[r][c] = row[c] * scales[r];
+                if (!Float.isFinite(result[r][c]))
+                    throw new IOException("broken comma model: non-finite matrix value");
+            }
         }
         return result;
     }

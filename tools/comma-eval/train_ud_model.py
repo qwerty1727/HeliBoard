@@ -183,27 +183,75 @@ def metric(prob, rows, thresholds):
             "f0.7":f07,"exact":exact,"sentences":len(rows),"tp":tp,"fp":fp,"fn":fn,"tn":tn}
 
 @torch.no_grad()
-def predict(net, rows, batch_size, device):
-    net.eval(); allp=[]
-    for batch in batches(rows,batch_size,False):
-        wi,i3,i4,c,o,first,valid,_,_=batch
-        logits=net(wi.to(device),i3.to(device),i4.to(device),c.to(device),o.to(device),
-                   first.to(device),valid.to(device))
-        probs=torch.sigmoid(logits).cpu().numpy()
-        for j in range(probs.shape[0]):
-            n=int(valid[j].sum().item())
-            allp.append(probs[j,:n])
-    return allp
+def online_predict_one(net, row, thresholds, device):
+    """Simulate RussianCommaAutocorrect: type one word, inspect last three gaps,
+    apply inserted commas, then run one final EOS prediction."""
+    wi,i3,i4,_,other,first,_,_,n=row
+    inserted=[False]*n
+    other=other[:n]
+    def infer(count, sentence_end=False):
+        words=wi[:count] + ([1] if sentence_end else [])
+        s3=i3[:count] + ([1] if sentence_end else [])
+        s4=i4[:count] + ([1] if sentence_end else [])
+        commas=inserted[:count]
+        c3=[bool(i>=3 and commas[i-3]) for i in range(count)]
+        if sentence_end:
+            c3.append(bool(count>=3 and commas[count-3]))
+        o=other[:count] + ([False] if sentence_end else [])
+        firsts=first[:count] + ([False] if sentence_end else [])
+        def tensor(v,dtype): return torch.tensor([v],dtype=dtype,device=device)
+        logits=net(tensor(words,torch.long),tensor(s3,torch.long),tensor(s4,torch.long),
+                   tensor(c3,torch.float32),tensor(o,torch.float32),
+                   tensor(firsts,torch.float32),tensor([True]*len(words),torch.bool))
+        return torch.sigmoid(logits[0]).cpu().numpy()
+    def eligible(prob, gap, newest):
+        for lag in range(3):
+            t=gap+lag
+            if t<=newest and t>=max(0,newest-2) and prob[t,lag]>=thresholds[lag]:
+                return True
+        return False
+    for count in range(2,n+1):
+        p=infer(count,False); newest=count-1
+        for gap in range(max(1,newest-2),count):
+            if not inserted[gap] and not other[gap] and eligible(p,gap,newest):
+                inserted[gap]=True
+    if n>=2:
+        p=infer(n,True); newest=n
+        for gap in range(max(1,newest-2),n):
+            if not inserted[gap] and not other[gap] and eligible(p,gap,newest):
+                inserted[gap]=True
+    return inserted
 
-def tune(prob, rows, start):
+@torch.no_grad()
+def online_predict(net, rows, thresholds, device):
+    net.eval()
+    return [online_predict_one(net,r,thresholds,device) for r in rows]
+
+def metric(predictions, rows):
+    tp=fp=fn=tn=exact=0
+    for pred,r in zip(predictions,rows):
+        n=r[8]; ok=True
+        for g in range(1,n):
+            want=bool(r[6][g][0]); got=bool(pred[g])
+            if want and got: tp+=1
+            elif got: fp+=1; ok=False
+            elif want: fn+=1; ok=False
+            else: tn+=1
+        exact+=int(ok)
+    pr=tp/max(1,tp+fp); rc=tp/max(1,tp+fn)
+    f07=1.49*pr*rc/max(1e-12,.49*pr+rc)
+    return {"precision":pr,"recall":rc,"f1":2*pr*rc/max(1e-12,pr+rc),
+            "f0.7":f07,"exact":exact,"sentences":len(rows),"tp":tp,"fp":fp,"fn":fn,"tn":tn}
+
+def tune(net, rows, start, device):
     th=list(start)
-    # Coordinate descent on the combined online-OR decision, using dev only.
-    for _ in range(3):
+    # Small coordinate search: tune only on dev, using the actual online insertion loop.
+    for _ in range(2):
         for lag in range(3):
             best=(-1,None)
-            for value in [x/100 for x in range(50,100)]:
+            for value in (0.55,0.65,0.75,0.80,0.85,0.90,0.93,0.96):
                 trial=th.copy(); trial[lag]=value
-                score=metric(prob,rows,trial)["f0.7"]
+                score=metric(online_predict(net,rows,trial,device),rows)["f0.7"]
                 if score>best[0]: best=(score,value)
             th[lag]=best[1]
     return th
@@ -302,7 +350,7 @@ def main():
     corpus=download_corpus(args.data)
     train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]\n    if args.max_train_sentences and len(train_raw)>args.max_train_sentences:\n        random.shuffle(train_raw); train_raw=train_raw[:args.max_train_sentences]
     vocabs=vocabularies(train_raw); maps=tuple({w:i for i,w in enumerate(v)} for v in vocabs)
-    train=encode(train_raw,maps,args.max_words,use_gold_context=False); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
+    train=encode(train_raw,maps,args.max_words,use_gold_context=True); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
     print("encoded",{"train":len(train),"dev":len(dev),"test":len(test),
                      "vocab":[len(v) for v in vocabs]},flush=True)
     base,base_vocab,base_th=load_asset(args.baseline,device)

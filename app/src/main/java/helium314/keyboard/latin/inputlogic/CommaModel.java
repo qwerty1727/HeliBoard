@@ -31,6 +31,9 @@ final class CommaModel {
     private static final int MAGIC = 0x52434D31;
     /** Bound individual matrices so malformed model files cannot request huge allocations. */
     private static final long MAX_MATRIX_FLOATS = 8_000_000L;
+    /** Bound the total decoded matrix payload as well as each individual matrix. */
+    private static final long MAX_TOTAL_MATRIX_FLOATS = 12_000_000L;
+    private long matrixFloatsRead;
     /** "ахаха", "хпхпх", "хехе"... are one word for the model. Must match the training script. */
     private static final Pattern LAUGHTER =
             Pattern.compile("(?=(?:[^х]*х){2})[ахпыэ]{4,}|(?:хи){2,}х?|(?:хе){2,}х?");
@@ -112,12 +115,17 @@ final class CommaModel {
         return size;
     }
 
-    private static float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
+    private float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
         if (in.readInt() != rows || in.readInt() != columns)
             throw new IOException("broken comma model: unexpected matrix shape");
-        if ((long) rows * columns > MAX_MATRIX_FLOATS)
-            throw new IOException("broken comma model: matrix too large");
+        long matrixFloats = (long) rows * columns;
+        if (matrixFloats > MAX_MATRIX_FLOATS || matrixFloatsRead + matrixFloats > MAX_TOTAL_MATRIX_FLOATS)
+            throw new IOException("broken comma model: matrix allocation limit exceeded");
+        matrixFloatsRead += matrixFloats;
         float[] scales = readFloats(in, rows);
+        for (float scale : scales) {
+            if (scale <= 0f) throw new IOException("broken comma model: invalid matrix scale");
+        }
         float[][] result = new float[rows][columns];
         byte[] row = new byte[columns];
         for (int r = 0; r < rows; r++) {

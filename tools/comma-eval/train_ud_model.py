@@ -146,8 +146,8 @@ def encode(data, maps, max_words=64, use_gold_context=True):
 def batches(rows, batch_size, shuffle):
     ids=list(range(len(rows)))
     if shuffle: random.shuffle(ids)
-    # Length buckets reduce padding without changing the examples.
-    ids.sort(key=lambda i: len(rows[i][0])//8)
+    # Bucket only shuffled training batches; evaluation preserves row order.
+    if shuffle: ids.sort(key=lambda i: len(rows[i][0])//8)
     chunks=[ids[i:i+batch_size] for i in range(0,len(ids),batch_size)]
     if shuffle: random.shuffle(chunks)
     for chunk in chunks:
@@ -190,15 +190,9 @@ def predict(net, rows, batch_size, device):
         logits=net(wi.to(device),i3.to(device),i4.to(device),c.to(device),o.to(device),
                    first.to(device),valid.to(device))
         probs=torch.sigmoid(logits).cpu().numpy()
-        for j in range(len(probs)): allp.append(probs[j])
-    # batches() sorts by length, so preserve row order using a dedicated single-row pass.
-    allp=[]
-    for r in rows:
-        batch=next(batches([r],1,False))
-        wi,i3,i4,c,o,first,valid,_,_=batch
-        p=torch.sigmoid(net(wi.to(device),i3.to(device),i4.to(device),c.to(device),
-                            o.to(device),first.to(device),valid.to(device)))[0].cpu().numpy()
-        allp.append(p)
+        for j in range(probs.shape[0]):
+            n=int(valid[j].sum().item())
+            allp.append(probs[j,:n])
     return allp
 
 def tune(prob, rows, start):

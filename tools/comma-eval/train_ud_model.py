@@ -226,10 +226,13 @@ def online_predict_one(net, row, thresholds, device):
                             inserted[gap]=True
                             break
 
-    # A word is processed when its following separator arrives.
-    # The final word is processed with EOS, not with a fictitious trailing space.
+    # Each non-final word is processed when its following space arrives.
+    # At sentence end, process the final word and EOS in one call; do not
+    # create a fictitious space-triggered prediction for the final word.
     for t in range(n-1):
         step(t,False)
+    step(n-1,False)
+    # The EOS step adds the final context row and is the only final prediction.
     step(n,True)
     return inserted
 

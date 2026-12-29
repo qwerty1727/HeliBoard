@@ -186,7 +186,7 @@ def metric(prob, rows, thresholds):
 @torch.no_grad()
 def online_predict_one(net, row, thresholds, device):
     """Single-pass simulation of the production rolling GRU and comma feedback."""
-    wi,i3,i4,gold_comma3,other,first,_,_,n,gold_commas=row
+    wi,i3,i4,_,other,first,_,_,n,_=row
     inserted=[False]*n
     xs=[]; probs=[]
     h=torch.zeros((1,net.hidden),dtype=torch.float32,device=device)
@@ -196,7 +196,7 @@ def online_predict_one(net, row, thresholds, device):
         word_id=1 if eos else wi[t]
         s3_id=1 if eos else i3[t]
         s4_id=1 if eos else i4[t]
-        comma3=bool(gold_comma3[t] or (t>=3 and inserted[t-3]))
+        comma3=bool(t>=3 and inserted[t-3])
         o=False if eos else bool(other[t])
         is_first=(t==0)
         ids=lambda v: torch.tensor([v],dtype=torch.long,device=device)
@@ -217,7 +217,7 @@ def online_predict_one(net, row, thresholds, device):
         # Production checks only gaps in the newest three prediction rows.
         if check and t>=1:
             for gap in range(max(1,t-2),min(t,n-1)+1):
-                if inserted[gap] or gold_commas[gap] or other[gap]:
+                if inserted[gap] or other[gap]:
                     continue
                 for lag in range(3):
                     row_index=gap+lag

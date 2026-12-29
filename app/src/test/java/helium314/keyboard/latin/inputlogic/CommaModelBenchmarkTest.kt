@@ -24,7 +24,8 @@ class CommaModelBenchmarkTest {
     fun reportManualCorpusBaseline() {
         val corpusResources = listOf(
             "/comma-eval/cases.tsv",
-            "/comma-eval/complex-stress.tsv"
+            "/comma-eval/complex-stress.tsv",
+            "/comma-eval/user-sample.tsv"
         )
         val cases = corpusResources.flatMap { resource ->
             javaClass.getResourceAsStream(resource)!!

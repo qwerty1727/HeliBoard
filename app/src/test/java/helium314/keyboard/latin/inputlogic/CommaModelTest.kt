@@ -18,6 +18,25 @@ class CommaModelTest {
         }
     }
 
+    @Test fun resetClearsRecurrentCache() {
+        model.predict(
+            arrayOf("сегодня", "мы", "проверяем"),
+            BooleanArray(3), BooleanArray(3), false
+        )
+        model.reset()
+
+        val sentence = arrayOf("ну", "и", "ты", "обучай", "ии")
+        val commas = BooleanArray(sentence.size)
+        val other = BooleanArray(sentence.size)
+        val actual = model.predict(sentence, commas, other, true)
+        val fresh = File("src/main/assets/ru_commas.bin").inputStream().buffered().use {
+            CommaModel(it)
+        }
+        val expected = fresh.predict(sentence, commas, other, true)
+
+        assertEquals(expected.map { it.toList() }, actual.map { it.toList() })
+    }
+
     @Test fun commaBeforeImperative() = assertEquals(listOf(2), commas("если хочешь приходи", false))
 
     @Test fun noCommaInQuestion() = assertEquals(emptyList(), commas("ты когда придёшь домой", true))

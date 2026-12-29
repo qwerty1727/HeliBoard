@@ -205,6 +205,11 @@ final class CommaModel {
     /** The sentence typed so far, so that usually only the new word has to be computed. */
     private final List<Step> cache = new ArrayList<>();
 
+    /** Clear recurrent state between independent evaluation examples. */
+    void reset() {
+        cache.clear();
+    }
+
     /**
      * Not thread safe.
      *

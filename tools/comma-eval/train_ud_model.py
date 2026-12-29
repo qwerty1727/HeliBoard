@@ -275,6 +275,25 @@ def load_asset(path, device):
     if off!=len(data): raise ValueError("trailing bytes in baseline")
     return net,voc,th
 
+def transfer_from_baseline(candidate, candidate_vocab, baseline, baseline_vocab):
+    """Warm-start matching tokens and all shape-compatible recurrent layers."""
+    for dst, src, dv, sv in (
+        (candidate.word, baseline.word, candidate_vocab[0], baseline_vocab[0]),
+        (candidate.s3, baseline.s3, candidate_vocab[1], baseline_vocab[1]),
+        (candidate.s4, baseline.s4, candidate_vocab[2], baseline_vocab[2]),
+    ):
+        src_ids={token:i for i,token in enumerate(sv)}
+        with torch.no_grad():
+            for i,token in enumerate(dv):
+                j=src_ids.get(token)
+                if j is not None: dst.weight[i].copy_(src.weight[j])
+    with torch.no_grad():
+        for dst,src in ((candidate.gate,baseline.gate),(candidate.state,baseline.state),
+                        (candidate.mlp_layer,baseline.mlp_layer),(candidate.out,baseline.out)):
+            if dst.weight.shape != src.weight.shape or dst.bias.shape != src.bias.shape:
+                raise ValueError("baseline dense-layer shape mismatch")
+            dst.weight.copy_(src.weight); dst.bias.copy_(src.bias)
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--data",type=Path,default=Path("build/ud"))
@@ -292,8 +311,12 @@ def main():
     train=encode(train_raw,maps,args.max_words); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
     print("encoded",{"train":len(train),"dev":len(dev),"test":len(test),
                      "vocab":[len(v) for v in vocabs]},flush=True)
+    base,base_vocab,base_th=load_asset(args.baseline,device)
     net=CommaNet(*(len(v) for v in vocabs)).to(device)
-    opt=torch.optim.AdamW(net.parameters(),lr=8e-4,weight_decay=1e-5)
+    transfer_from_baseline(net,vocabs,base,base_vocab)
+    print("initialized from baseline; matched vocabulary tokens",
+          [sum(w in set(base_vocab[k]) for w in vocabs[k]) for k in range(3)],flush=True)
+    opt=torch.optim.AdamW(net.parameters(),lr=1e-4,weight_decay=1e-5)
     for ep in range(args.epochs):
         net.train(); loss_sum=0.; steps=0
         for batch in batches(train,args.batch_size,True):
@@ -307,22 +330,22 @@ def main():
     dev_prob=predict(net,dev,args.batch_size,device)
     thresholds=tune(dev_prob,dev,[.93,.80,.75])
     print("candidate dev",json.dumps(metric(dev_prob,dev,thresholds)),"thresholds",thresholds,flush=True)
-    base,base_vocab,base_th=load_asset(args.baseline,device)
     # Encode the same split using the baseline vocabulary for a fair comparison.
     base_maps=tuple({w:i for i,w in enumerate(v)} for v in base_vocab)
     base_dev=encode(dev_raw,base_maps,args.max_words,use_gold_context=False); base_test=encode(test_raw,base_maps,args.max_words,use_gold_context=False)
     base_dev_prob=predict(base,base_dev,args.batch_size,device)
     base_test_prob=predict(base,base_test,args.batch_size,device)
+    base_thresholds=tune(base_dev_prob,base_dev,base_th)
     cand_test_prob=predict(net,test,args.batch_size,device)
-    print("baseline dev",json.dumps(metric(base_dev_prob,base_dev,base_th)),flush=True)
-    print("baseline test",json.dumps(metric(base_test_prob,base_test,base_th)),flush=True)
+    print("baseline dev",json.dumps(metric(base_dev_prob,base_dev,base_thresholds)),flush=True)
+    print("baseline test",json.dumps(metric(base_test_prob,base_test,base_thresholds)),flush=True)
     print("candidate test",json.dumps(metric(cand_test_prob,test,thresholds)),flush=True)
     args.out.mkdir(parents=True,exist_ok=True)
     save_asset(args.out/"ru_commas_candidate.bin",net,vocabs,thresholds)
     report={"seed":SEED,"epochs":args.epochs,"thresholds":thresholds,
             "vocab_sizes":[len(v) for v in vocabs],
             "baseline_dev":metric(base_dev_prob,base_dev,base_th),
-            "baseline_test":metric(base_test_prob,base_test,base_th),
+            "baseline_test":metric(base_test_prob,base_test,base_thresholds),\n            "baseline_thresholds":base_thresholds,
             "candidate_dev":metric(dev_prob,dev,thresholds),
             "candidate_test":metric(cand_test_prob,test,thresholds)}
     (args.out/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")

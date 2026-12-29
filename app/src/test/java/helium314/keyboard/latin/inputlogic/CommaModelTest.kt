@@ -28,6 +28,11 @@ class CommaModelTest {
             assertEquals(word, CommaModel.normalize(word))
     }
 
+    @Test fun commasAroundLaughter() {
+        assertEquals(listOf(3), commas("это было сильно хахаха", true))
+        assertEquals(listOf(1), commas("хахаха помнишь", true))
+    }
+
     @Test fun olderStepIsStillChecked() {
         val p = Array(4) { FloatArray(CommaModel.LAGS) }
         p[2][0] = 0.99f

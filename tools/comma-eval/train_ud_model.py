@@ -294,13 +294,13 @@ def main():
     ap.add_argument("--baseline",type=Path,default=Path("app/src/main/assets/ru_commas.bin"))
     ap.add_argument("--out",type=Path,default=Path("build/candidate"))
     ap.add_argument("--epochs",type=int,default=3); ap.add_argument("--batch-size",type=int,default=16)
-    ap.add_argument("--threads",type=int,default=2); ap.add_argument("--max-words",type=int,default=64)
+    ap.add_argument("--threads",type=int,default=2); ap.add_argument("--max-words",type=int,default=64)\n    ap.add_argument("--max-train-sentences",type=int,default=40000)
     args=ap.parse_args()
     random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
     torch.set_num_threads(args.threads)
     device=torch.device("cpu")
     corpus=download_corpus(args.data)
-    train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]
+    train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]\n    if args.max_train_sentences and len(train_raw)>args.max_train_sentences:\n        random.shuffle(train_raw); train_raw=train_raw[:args.max_train_sentences]
     vocabs=vocabularies(train_raw); maps=tuple({w:i for i,w in enumerate(v)} for v in vocabs)
     train=encode(train_raw,maps,args.max_words,use_gold_context=False); dev=encode(dev_raw,maps,args.max_words,use_gold_context=False); test=encode(test_raw,maps,args.max_words,use_gold_context=False)
     print("encoded",{"train":len(train),"dev":len(dev),"test":len(test),

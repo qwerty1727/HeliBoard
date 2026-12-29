@@ -191,7 +191,7 @@ def online_predict_one(net, row, thresholds, device):
     xs=[]; probs=[]
     h=torch.zeros((1,net.hidden),dtype=torch.float32,device=device)
 
-    def step(t, eos=False):
+    def step(t, eos=False, check=True):
         nonlocal h
         word_id=1 if eos else wi[t]
         s3_id=1 if eos else i3[t]
@@ -215,7 +215,7 @@ def online_predict_one(net, row, thresholds, device):
         xs.append(x); probs.append(p)
 
         # Production checks only gaps in the newest three prediction rows.
-        if t>=1:
+        if check and t>=1:
             for gap in range(max(1,t-2),min(t,n-1)+1):
                 if inserted[gap] or other[gap]:
                     continue
@@ -231,9 +231,9 @@ def online_predict_one(net, row, thresholds, device):
     # create a fictitious space-triggered prediction for the final word.
     for t in range(n-1):
         step(t,False)
-    step(n-1,False)
+    step(n-1,False,check=False)
     # The EOS step adds the final context row and is the only final prediction.
-    step(n,True)
+    step(n,True,check=True)
     return inserted
 
 @torch.no_grad()

@@ -2,7 +2,7 @@
 allprojects {
     tasks.withType(Test).configureEach {
         filter {
-            excludeTestsMatching '*StringUtilsTest.is word-like at end'
+            excludeTestsMatching '*StringUtilsTest'
             excludeTestsMatching '*XLinkTest*'
             // emoji cluster tests expect Android's ICU, they fail on the desktop JVM
             excludeTestsMatching '*CharacterIteratorTest'

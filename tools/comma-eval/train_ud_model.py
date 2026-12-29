@@ -357,13 +357,16 @@ def main():
     ap.add_argument("--out",type=Path,default=Path("build/candidate"))
     ap.add_argument("--epochs",type=int,default=3); ap.add_argument("--batch-size",type=int,default=16)
     ap.add_argument("--threads",type=int,default=2); ap.add_argument("--max-words",type=int,default=64)
-    ap.add_argument("--max-train-sentences",type=int,default=40000)\n    ap.add_argument("--max-dev-sentences",type=int,default=500)
+    ap.add_argument("--max-train-sentences",type=int,default=40000)
+    ap.add_argument("--max-dev-sentences",type=int,default=500)
     args=ap.parse_args()
     random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
     torch.set_num_threads(args.threads)
     device=torch.device("cpu")
     corpus=download_corpus(args.data)
-    train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]\n    if args.max_dev_sentences and len(dev_raw)>args.max_dev_sentences:\n        random.shuffle(dev_raw); dev_raw=dev_raw[:args.max_dev_sentences]
+    train_raw=corpus["train"]; dev_raw=corpus["dev"]; test_raw=corpus["test"]
+    if args.max_dev_sentences and len(dev_raw)>args.max_dev_sentences:
+        random.shuffle(dev_raw); dev_raw=dev_raw[:args.max_dev_sentences]
     if args.max_train_sentences and len(train_raw)>args.max_train_sentences:
         random.shuffle(train_raw); train_raw=train_raw[:args.max_train_sentences]
     vocabs=vocabularies(train_raw); maps=tuple({w:i for i,w in enumerate(v)} for v in vocabs)

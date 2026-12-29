@@ -58,6 +58,24 @@ class CommaModelTest {
         assertFailsWith<java.io.IOException> { CommaModel(bytes.inputStream()) }
     }
 
+
+    @Test fun truncatedModelIsRejected() {
+        val bytes = File("src/main/assets/ru_commas.bin").readBytes().dropLast(1).toByteArray()
+        assertFailsWith<java.io.IOException> { CommaModel(bytes.inputStream()) }
+    }
+
+    @Test fun invalidVocabularyUtf8IsRejected() {
+        val bytes = File("src/main/assets/ru_commas.bin").readBytes()
+        bytes[44] = 0xC3.toByte()
+        assertFailsWith<java.io.IOException> { CommaModel(bytes.inputStream()) }
+    }
+
+    @Test fun nonPositiveMatrixScaleIsRejected() {
+        val bytes = File("src/main/assets/ru_commas.bin").readBytes()
+        java.nio.ByteBuffer.wrap(bytes).putFloat(944751, 0f)
+        assertFailsWith<java.io.IOException> { CommaModel(bytes.inputStream()) }
+    }
+
     @Test fun olderStepIsStillChecked() {
         val p = Array(4) { FloatArray(CommaModel.LAGS) }
         p[2][0] = 0.99f

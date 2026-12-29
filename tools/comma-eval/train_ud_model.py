@@ -186,8 +186,9 @@ def metric(prob, rows, thresholds):
 @torch.no_grad()
 def online_predict_one(net, row, thresholds, device):
     """Single-pass simulation of the production rolling GRU and comma feedback."""
-    wi,i3,i4,_,other,first,_,_,n,_=row
+    wi,i3,i4,gold_comma3,other,first,_,_,n,gold_commas=row
     inserted=[False]*n
+    predicted=[False]*n
     xs=[]; probs=[]
     h=torch.zeros((1,net.hidden),dtype=torch.float32,device=device)
 
@@ -196,7 +197,7 @@ def online_predict_one(net, row, thresholds, device):
         word_id=1 if eos else wi[t]
         s3_id=1 if eos else i3[t]
         s4_id=1 if eos else i4[t]
-        comma3=bool(t>=3 and inserted[t-3])
+        comma3=bool(gold_comma3[t] or (t>=3 and inserted[t-3]))
         o=False if eos else bool(other[t])
         is_first=(t==0)
         ids=lambda v: torch.tensor([v],dtype=torch.long,device=device)
@@ -223,7 +224,10 @@ def online_predict_one(net, row, thresholds, device):
                     row_index=gap+lag
                     if row_index<=t and row_index>=t-2:
                         if probs[row_index][lag]>thresholds[lag]:
-                            inserted[gap]=True
+                            predicted[gap]=True
+                            # Existing gold punctuation is context, not a new insertion.
+                            if not gold_commas[gap]:
+                                inserted[gap]=True
                             break
 
     # Each non-final word is processed when its following space arrives.
@@ -234,7 +238,7 @@ def online_predict_one(net, row, thresholds, device):
     step(n-1,False,check=False)
     # The EOS step adds the final context row and is the only final prediction.
     step(n,True,check=True)
-    return inserted
+    return predicted
 
 @torch.no_grad()
 def online_predict(net, rows, thresholds, device):

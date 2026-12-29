@@ -369,28 +369,29 @@ def main():
             loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(),1.0)
             opt.step(); loss_sum+=float(loss); steps+=1
         print("epoch",ep+1,"loss",round(loss_sum/max(1,steps),5),flush=True)
-    dev_prob=predict(net,dev,args.batch_size,device)
-    thresholds=tune(dev_prob,dev,[.93,.80,.75])
-    print("candidate dev",json.dumps(metric(dev_prob,dev,thresholds)),"thresholds",thresholds,flush=True)
-    # Encode the same split using the baseline vocabulary for a fair comparison.
+    thresholds=tune(net,dev,[.93,.80,.75],device)
+    dev_predictions=online_predict(net,dev,thresholds,device)
+    print("candidate dev",json.dumps(metric(dev_predictions,dev)),"thresholds",thresholds,flush=True)
+    # Baseline uses its own vocabulary and thresholds tuned on the same dev split.
     base_maps=tuple({w:i for i,w in enumerate(v)} for v in base_vocab)
-    base_dev=encode(dev_raw,base_maps,args.max_words,use_gold_context=False); base_test=encode(test_raw,base_maps,args.max_words,use_gold_context=False)
-    base_dev_prob=predict(base,base_dev,args.batch_size,device)
-    base_test_prob=predict(base,base_test,args.batch_size,device)
-    base_thresholds=tune(base_dev_prob,base_dev,base_th)
-    cand_test_prob=predict(net,test,args.batch_size,device)
-    print("baseline dev",json.dumps(metric(base_dev_prob,base_dev,base_thresholds)),flush=True)
-    print("baseline test",json.dumps(metric(base_test_prob,base_test,base_thresholds)),flush=True)
-    print("candidate test",json.dumps(metric(cand_test_prob,test,thresholds)),flush=True)
+    base_dev=encode(dev_raw,base_maps,args.max_words,use_gold_context=False)
+    base_test=encode(test_raw,base_maps,args.max_words,use_gold_context=False)
+    base_thresholds=tune(base,base_dev,base_th,device)
+    base_dev_predictions=online_predict(base,base_dev,base_thresholds,device)
+    base_test_predictions=online_predict(base,base_test,base_thresholds,device)
+    candidate_test_predictions=online_predict(net,test,thresholds,device)
+    print("baseline dev",json.dumps(metric(base_dev_predictions,base_dev)),flush=True)
+    print("baseline test",json.dumps(metric(base_test_predictions,base_test)),flush=True)
+    print("candidate test",json.dumps(metric(candidate_test_predictions,test)),flush=True)
     args.out.mkdir(parents=True,exist_ok=True)
     save_asset(args.out/"ru_commas_candidate.bin",net,vocabs,thresholds)
     report={"seed":SEED,"epochs":args.epochs,"thresholds":thresholds,
             "vocab_sizes":[len(v) for v in vocabs],
-            "baseline_dev":metric(base_dev_prob,base_dev,base_th),
-            "baseline_test":metric(base_test_prob,base_test,base_thresholds),
+            "baseline_dev":metric(base_dev_predictions,base_dev),
+            "baseline_test":metric(base_test_predictions,base_test),
             "baseline_thresholds":base_thresholds,
-            "candidate_dev":metric(dev_prob,dev,thresholds),
-            "candidate_test":metric(cand_test_prob,test,thresholds)}
+            "candidate_dev":metric(dev_predictions,dev),
+            "candidate_test":metric(candidate_test_predictions,test)}
     (args.out/"metrics.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print("candidate saved",args.out/"ru_commas_candidate.bin",flush=True)
 

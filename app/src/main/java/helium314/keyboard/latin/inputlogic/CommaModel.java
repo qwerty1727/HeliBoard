@@ -32,7 +32,7 @@ final class CommaModel {
     /** Bound individual matrices so malformed model files cannot request huge allocations. */
     private static final long MAX_MATRIX_FLOATS = 8_000_000L;
     /** Bound the total decoded matrix payload as well as each individual matrix. */
-    private static final long MAX_TOTAL_MATRIX_FLOATS = 12_000_000L;
+    private static final long MAX_TOTAL_MATRIX_FLOATS = 6_000_000L;
     private long matrixFloatsRead;
     /** "ахаха", "хпхпх", "хехе"... are one word for the model. Must match the training script. */
     private static final Pattern LAUGHTER =

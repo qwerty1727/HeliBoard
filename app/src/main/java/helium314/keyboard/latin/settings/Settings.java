@@ -36,6 +36,7 @@ import helium314.keyboard.latin.utils.DeviceProtectedUtils;
 import helium314.keyboard.latin.utils.FoldableUtils;
 import helium314.keyboard.latin.utils.KtxKt;
 import helium314.keyboard.latin.utils.LayoutType;
+import helium314.keyboard.latin.inputlogic.RussianCommaAutocorrect;
 import helium314.keyboard.latin.utils.Log;
 import helium314.keyboard.latin.utils.ResourceUtils;
 import helium314.keyboard.latin.utils.RunInLocaleKt;
@@ -119,6 +120,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public static final String PREF_SPACE_HORIZONTAL_SWIPE = "horizontal_space_swipe";
     public static final String PREF_SPACE_VERTICAL_SWIPE = "vertical_space_swipe";
     public static final String PREF_DELETE_SWIPE = "delete_swipe_type";
+    public static final String PREF_RUSSIAN_COMMAS = "russian_commas";
     public static final String PREF_AUTOSPACE_AFTER_PUNCTUATION = "autospace_after_punctuation";
     public static final String PREF_AUTOSPACE_AFTER_SUGGESTION = "autospace_after_suggestion";
     public static final String PREF_AUTOSPACE_AFTER_GESTURE_TYPING = "autospace_after_gesture_typing";
@@ -264,6 +266,12 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     public void onSharedPreferenceChanged(final SharedPreferences prefs, final String key) {
         if (key != null && !reloadOnChanged(key))
             return;
+        // free the comma model right away, not only at the next separator
+        if (PREF_RUSSIAN_COMMAS.equals(key) && "off".equals(prefs.getString(key, Defaults.PREF_RUSSIAN_COMMAS)))
+            RussianCommaAutocorrect.unload();
+        // entering and leaving incognito mode: nothing typed before stays in the comma model
+        if (PREF_ALWAYS_INCOGNITO_MODE.equals(key))
+            RussianCommaAutocorrect.clearCache();
         mSettingsValuesLock.lock();
         try {
             if (mSettingsValues == null) {

@@ -52,6 +52,11 @@ import kotlin.collections.component2
 import kotlin.collections.set
 
 fun checkVersionUpgrade(context: Context) {
+    // Migrations can access credential-protected files, which are unavailable before first unlock.
+    if (isUserLocked(context)) {
+        Log.i("upgrade", "Skipping version upgrade while user is locked")
+        return
+    }
     val prefs = context.prefs()
     val oldVersion = prefs.getInt(Settings.PREF_VERSION_CODE, 0)
     if (oldVersion != BuildConfig.VERSION_CODE)
@@ -89,8 +94,8 @@ private object AppUpgrade {
             return
         }
         // clear extracted dictionaries, in case updated version contains newer ones
-        DictionaryInfoUtils.getCacheDirectories(context).forEach {
-            for (file in it.listFiles()!!) {
+        DictionaryInfoUtils.getCacheDirectories(context).forEach { directory ->
+            directory.listFiles()?.forEach { file ->
                 if (!file.name.endsWith(DictionaryInfoUtils.USER_DICTIONARY_SUFFIX))
                     file.delete()
             }

@@ -10,13 +10,17 @@ on:
 #      - 'app/**'
   pull_request:
     paths:
-      - 'app/src/main/java**'
+      - 'app/**'
+      - '*.gradle.kts'
+      - 'gradle/**'
+      - '.github/workflows/build-test-auto.yml'
   workflow_dispatch:
 
 jobs:
   build:
 
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +28,7 @@ jobs:
       - name: Set up JDK
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - uses: gradle/actions/setup-gradle@v3
@@ -33,7 +37,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build with Gradle
-        run: ./gradlew testRunTestsUnitTest
+        run: ./gradlew testDebugUnitTest --init-script .github/test-excludes.gradle
 
       - name: Archive reports for failed job
         uses: actions/upload-artifact@v4

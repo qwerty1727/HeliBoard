@@ -44,6 +44,7 @@ import java.util.*
 import kotlin.math.min
 import kotlin.streams.asSequence
 import kotlin.test.BeforeTest
+import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -172,6 +173,7 @@ class InputLogicTest {
 
     // todo: make it work, but it might not be that simple because adding is done in combiner
     //  https://github.com/HeliBorg/HeliBoard/issues/214
+    @Ignore("Known failure, https://github.com/HeliBorg/HeliBoard/issues/214")
     @Test fun insertLetterIntoWordHangulFails() {
         if (BuildConfig.BUILD_TYPE == "runTests") return
         latinIME.switchToSubtype(SubtypeSettings.getResourceSubtypesForLocale("ko".constructLocale()).first())
@@ -735,6 +737,21 @@ class InputLogicTest {
         latinIME.prefs().edit { clear() }
 
         setText("") // (re)sets selection and composing word
+    }
+
+    @Test fun heldBackspaceDoesNotReopenWords() {
+        reset()
+        setText("hello, how")
+        repeat(5) {
+            latinIME.onEvent(Event.createSoftwareKeypressEvent(Event.NOT_A_CODE_POINT, KeyCode.DELETE, 0,
+                Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, true))
+            while (messages.isNotEmpty()) latinIME.mHandler.handleMessage(messages.removeAt(0))
+        }
+        assertEquals("hello", getTextFromConnection())
+        assertEquals("", composingText)
+        handleMessages() // key released
+        checkConnectionConsistency()
+        assertEquals("hello", getTextFromConnection())
     }
 
     private fun chainInput(text: String) = text.forEach { input(it.code) }

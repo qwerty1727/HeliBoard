@@ -11,13 +11,15 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * A small neural network (GRU) that predicts where Russian text needs commas.
  * Runs fully on the device; no Android dependencies.
  * <p>
  * Trained on UD_Russian-Taiga and UD_Russian-GSD (CC BY-SA 4.0) and public domain
- * Russian literature, plus generated sentences with profanity and chat phrases.
+ * Russian literature, chat dialogues from Koziev/NLP_Datasets (CC0), plus generated
+ * sentences with profanity and chat phrases.
  * The weights are in assets/ru_commas.bin.
  */
 final class CommaModel {
@@ -25,42 +27,52 @@ final class CommaModel {
     static final int LAGS = 3;
 
     private static final int MAGIC = 0x52434D31;
+    /** "ахаха", "хпхпх", "хехе"... are one word for the model. Must match the training script. */
+    private static final Pattern LAUGHTER =
+            Pattern.compile("(?=(?:[^х]*х){2})[ахпыэ]{4,}|(?:хи){2,}х?|(?:хе){2,}х?");
 
     private final int dw, ds, hidden, mlp;
     final float[] thresholds = new float[LAGS];
     private final Map<String, Integer> words, suffixes3, suffixes4;
-    private final float[][] wordVectors, suffix3Vectors, suffix4Vectors;
+    /** The word table is by far the largest, so it stays in bytes; a row is scaled when it is used. */
+    private final byte[] wordVectors;
+    private final float[] wordScales;
+    private final float[][] suffix3Vectors, suffix4Vectors;
     private final float[][] gateWeights, stateWeights, mlpWeights, outWeights;
     private final float[] gateBias, stateBias, mlpBias, outBias;
 
     CommaModel(InputStream stream) throws IOException {
         DataInputStream in = new DataInputStream(stream);
         if (in.readInt() != MAGIC) throw new IOException("not a comma model");
-        dw = in.readInt();
-        ds = in.readInt();
-        hidden = in.readInt();
-        mlp = in.readInt();
+        // sizes are checked before anything is allocated, so a damaged file can't exhaust the memory
+        dw = readSize(in, 1024);
+        ds = readSize(in, 1024);
+        hidden = readSize(in, 1024);
+        mlp = readSize(in, 1024);
         if (in.readInt() != LAGS) throw new IOException("unsupported comma model");
         for (int i = 0; i < LAGS; i++) thresholds[i] = in.readFloat();
         words = readVocabulary(in);
         suffixes3 = readVocabulary(in);
         suffixes4 = readVocabulary(in);
-        wordVectors = readMatrix(in);
-        suffix3Vectors = readMatrix(in);
-        suffix4Vectors = readMatrix(in);
-        gateWeights = readMatrix(in);
+        final int input = dw + 2 * ds + 3;
+        wordScales = readScales(in, words.size(), dw);
+        wordVectors = new byte[words.size() * dw];
+        in.readFully(wordVectors);
+        suffix3Vectors = readMatrix(in, suffixes3.size(), ds);
+        suffix4Vectors = readMatrix(in, suffixes4.size(), ds);
+        gateWeights = readMatrix(in, 2 * hidden, input + hidden);
         gateBias = readFloats(in, gateWeights.length);
-        stateWeights = readMatrix(in);
+        stateWeights = readMatrix(in, hidden, input + hidden);
         stateBias = readFloats(in, stateWeights.length);
-        mlpWeights = readMatrix(in);
+        mlpWeights = readMatrix(in, mlp, hidden + LAGS * input);
         mlpBias = readFloats(in, mlpWeights.length);
-        outWeights = readMatrix(in);
+        outWeights = readMatrix(in, LAGS, mlp);
         outBias = readFloats(in, outWeights.length);
     }
 
     private static Map<String, Integer> readVocabulary(DataInputStream in) throws IOException {
-        int count = in.readInt();
-        byte[] blob = new byte[in.readInt()];
+        int count = readSize(in, 200_000);
+        byte[] blob = new byte[readSize(in, 8_000_000)];
         in.readFully(blob);
         String[] items = new String(blob, StandardCharsets.UTF_8).split("\n", -1);
         if (items.length != count) throw new IOException("broken vocabulary");
@@ -75,10 +87,21 @@ final class CommaModel {
         return result;
     }
 
-    private static float[][] readMatrix(DataInputStream in) throws IOException {
-        int rows = in.readInt();
-        int columns = in.readInt();
-        float[] scales = readFloats(in, rows);
+    private static int readSize(DataInputStream in, int max) throws IOException {
+        final int size = in.readInt();
+        if (size <= 0 || size > max) throw new IOException("broken comma model: size " + size);
+        return size;
+    }
+
+    /** A matrix is stored as its shape, one scale per row and one signed byte per value. */
+    private static float[] readScales(DataInputStream in, int rows, int columns) throws IOException {
+        if (in.readInt() != rows || in.readInt() != columns)
+            throw new IOException("broken comma model: unexpected matrix shape");
+        return readFloats(in, rows);
+    }
+
+    private static float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
+        float[] scales = readScales(in, rows, columns);
         float[][] result = new float[rows][columns];
         byte[] row = new byte[columns];
         for (int r = 0; r < rows; r++) {
@@ -99,7 +122,9 @@ final class CommaModel {
             if (c >= 'а' && c <= 'я') cyrillic = true;
             if (c != '\u0300' && c != '\u0301') result.append(c);
         }
-        return cyrillic ? result.toString() : "<lat>";
+        if (!cyrillic) return "<lat>";
+        final String normalized = result.toString();
+        return LAUGHTER.matcher(normalized.replace("-", "")).matches() ? "хаха" : normalized;
     }
 
     private static int lookup(Map<String, Integer> map, String key) {
@@ -112,9 +137,18 @@ final class CommaModel {
     }
 
     private static float dot(float[] a, float[] b) {
-        float sum = 0;
-        for (int i = 0; i < a.length; i++) sum += a[i] * b[i];
-        return sum;
+        // four independent sums let the CPU overlap the additions, several times faster
+        float s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        final int n = a.length;
+        int i = 0;
+        for (; i + 3 < n; i += 4) {
+            s0 += a[i] * b[i];
+            s1 += a[i + 1] * b[i + 1];
+            s2 += a[i + 2] * b[i + 2];
+            s3 += a[i + 3] * b[i + 3];
+        }
+        for (; i < n; i++) s0 += a[i] * b[i];
+        return s0 + s1 + s2 + s3;
     }
 
     private static float sigmoid(float x) {
@@ -140,6 +174,18 @@ final class CommaModel {
 
     /** The sentence typed so far, so that usually only the new word has to be computed. */
     private final List<Step> cache = new ArrayList<>();
+
+    /** Forgets the sentence typed so far. */
+    void clearCache() {
+        cache.clear();
+    }
+
+    /** The normalized words which are kept in memory right now. */
+    List<String> cachedWords() {
+        List<String> result = new ArrayList<>(cache.size());
+        for (Step step : cache) result.add(step.word);
+        return result;
+    }
 
     /**
      * Not thread safe.
@@ -201,7 +247,8 @@ final class CommaModel {
     private float[] input(String word, boolean commaThreeBack, boolean other, boolean first) {
         int inputSize = dw + 2 * ds + 3;
         float[] x = new float[inputSize];
-        System.arraycopy(wordVectors[word == null ? 1 : lookup(words, word)], 0, x, 0, dw);
+        final int id = word == null ? 1 : lookup(words, word);
+        for (int i = 0; i < dw; i++) x[i] = wordVectors[id * dw + i] * wordScales[id];
         System.arraycopy(suffix3Vectors[word == null ? 1 : lookup(suffixes3, suffix(word, 3))], 0, x, dw, ds);
         System.arraycopy(suffix4Vectors[word == null ? 1 : lookup(suffixes4, suffix(word, 4))], 0, x, dw + ds, ds);
         x[inputSize - 3] = commaThreeBack ? 1 : 0;

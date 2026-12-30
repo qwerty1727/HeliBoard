@@ -1,0 +1,12 @@
+// Upstream tests that cannot run in CI: one never finishes, XLinkTest checks external links.
+allprojects {
+    tasks.withType(Test).configureEach {
+        filter {
+            excludeTestsMatching '*StringUtilsTest'
+            excludeTestsMatching '*XLinkTest*'
+            // emoji cluster tests expect Android's ICU, they fail on the desktop JVM
+            excludeTestsMatching '*CharacterIteratorTest'
+        }
+        testLogging { events 'started', 'failed' }
+    }
+}

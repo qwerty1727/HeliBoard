@@ -35,8 +35,10 @@ import helium314.keyboard.settings.SettingsActivity
 import helium314.keyboard.settings.SettingsDestination
 import helium314.keyboard.settings.SettingsWithoutKey
 import helium314.keyboard.latin.utils.Theme
+import helium314.keyboard.settings.dialogs.CommaCacheDialog
 import helium314.keyboard.settings.dialogs.ConfirmationDialog
 import helium314.keyboard.settings.initPreview
+import helium314.keyboard.settings.preferences.ListPreference
 import helium314.keyboard.settings.preferences.Preference
 import helium314.keyboard.settings.preferences.SwitchPreference
 import helium314.keyboard.settings.preferences.SwitchPreferenceWithEmojiDictWarning
@@ -69,6 +71,8 @@ fun TextCorrectionScreen(
         if (autocorrectEnabled) Settings.PREF_AUTO_CORRECT_CONFIDENCE else null,
         if (autocorrectEnabled) Settings.PREF_BACKSPACE_REVERTS_AUTOCORRECT else null,
         Settings.PREF_AUTO_CAP,
+        Settings.PREF_RUSSIAN_COMMAS,
+        SettingsWithoutKey.COMMA_CACHE,
         R.string.settings_category_space,
         Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD,
         Settings.PREF_AUTOSPACE_AFTER_PUNCTUATION,
@@ -159,6 +163,24 @@ fun createCorrectionSettings(context: Context) = listOf(
         R.string.auto_cap, R.string.auto_cap_summary
     ) {
         SwitchPreference(it, Defaults.PREF_AUTO_CAP)
+    },
+    Setting(context, Settings.PREF_RUSSIAN_COMMAS, R.string.russian_commas) {
+        ListPreference(
+            it,
+            listOf(
+                stringResource(R.string.russian_commas_off) to "off",
+                stringResource(R.string.russian_commas_strict) to "strict",
+                stringResource(R.string.russian_commas_balanced) to "balanced",
+                stringResource(R.string.russian_commas_often) to "often",
+            ),
+            Defaults.PREF_RUSSIAN_COMMAS
+        )
+    },
+    Setting(context, SettingsWithoutKey.COMMA_CACHE, R.string.comma_cache, R.string.comma_cache_summary) {
+        var showDialog by rememberSaveable { mutableStateOf(false) }
+        Preference(name = it.title, description = it.description, onClick = { showDialog = true })
+        if (showDialog)
+            CommaCacheDialog { showDialog = false }
     },
     Setting(context, Settings.PREF_KEY_USE_DOUBLE_SPACE_PERIOD,
         R.string.use_double_space_period, R.string.use_double_space_period_summary

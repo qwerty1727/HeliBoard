@@ -1322,4 +1322,15 @@ New dictionary:
     <string name="gesture_data_swipe_o_scope">Tool for visualizing gesture data: &lt;a href=%s&gt;Swipe-O-Scope&lt;/a&gt;</string>
 
     <!-- new strings should go above the section for gesture data gathering -->
+    <string name="russian_commas">Russian auto-commas</string>
+    <string name="russian_commas_off">Off</string>
+    <string name="russian_commas_strict">Strict</string>
+    <string name="russian_commas_balanced">Balanced</string>
+    <string name="russian_commas_often">More often</string>
+    <string name="comma_cache">Comma cache</string>
+    <string name="comma_cache_summary">Words the auto-commas keep in memory right now</string>
+    <string name="comma_cache_test">Type a few words here to check</string>
+    <string name="comma_cache_empty">Cache is empty</string>
+    <string name="comma_cache_count">Words in the cache: %d</string>
+    <string name="comma_cache_clear">Clear</string>
 </resources>

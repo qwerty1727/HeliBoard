@@ -8,6 +8,7 @@ import android.view.inputmethod.EditorInfo;
 
 import java.io.BufferedInputStream;
 import java.io.InputStream;
+import java.util.concurrent.Callable;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -19,8 +20,8 @@ import helium314.keyboard.latin.RichInputConnection;
  * Russian automatic comma insertion with a small on-device neural network ({@link CommaModel}).
  * <p>
  * After each space it may add a comma before one of the last three words. After . ! ? it looks
- * at the finished sentence once more. Backspace right after an insertion removes the commas,
- * and a removed comma is not offered again.
+ * at the finished sentence once more. A comma the user deleted is not offered again.
+ * Backspace has no special meaning after an insertion.
  */
 public final class RussianCommaAutocorrect {
 
@@ -32,11 +33,15 @@ public final class RussianCommaAutocorrect {
     private static final String SENTENCE_END = ".!?…";
     /** Punctuation the model does not see at all. */
     private static final String IGNORED = "«»\"'“”„()[]{}<>`´‘’";
+    private static final String NUMBER_SUFFIXES = "%°₽$€";
 
     private static volatile CommaModel sModel;
     private static boolean sLoading;
+    private static final int MAX_LOAD_FAILURES = 3;
+    private static int sGeneration;
+    private static int sFailures;
 
-    private static final class Word {
+    static final class Word {
         final int start;
         final int end;
         boolean comma;
@@ -61,26 +66,80 @@ public final class RussianCommaAutocorrect {
 
     private final List<Inserted> memory = new ArrayList<>();
 
-    private String undoOriginal;
-    private String undoInserted;
-    private int undoCursor = -1;
 
     /** Loads the model in the background. Safe to call often. */
     public static synchronized void preload(final AssetManager assets) {
-        if (sModel != null || sLoading || assets == null) return;
+        if (assets != null) preload(() -> assets.open(ASSET));
+    }
+
+    /** Returns the loading thread, or null if there is nothing to load. */
+    static synchronized Thread preload(final Callable<InputStream> source) {
+        // A broken asset must not start a new thread on every space.
+        if (sModel != null || sLoading || sFailures >= MAX_LOAD_FAILURES) return null;
         sLoading = true;
-        new Thread(() -> {
-            try (InputStream stream = new BufferedInputStream(assets.open(ASSET), 1 << 16)) {
-                sModel = new CommaModel(stream);
+        final int generation = sGeneration;
+        final Thread thread = new Thread(() -> {
+            CommaModel model = null;
+            try (InputStream stream = new BufferedInputStream(source.call(), 1 << 16)) {
+                model = new CommaModel(stream);
             } catch (Exception | OutOfMemoryError e) {
                 Log.e(TAG, "Could not load the comma model", e);
+            } finally {
+                finishLoading(generation, model);
             }
-        }, TAG).start();
+        }, TAG);
+        thread.start();
+        return thread;
+    }
+
+    private static synchronized void finishLoading(final int generation, final CommaModel model) {
+        if (generation != sGeneration) return; // unloaded meanwhile
+        sLoading = false;
+        sModel = model;
+        sFailures = model == null ? sFailures + 1 : 0;
+    }
+
+    static boolean isLoaded() {
+        return sModel != null;
     }
 
     /** For tests. */
     static void setModel(CommaModel model) {
         sModel = model;
+    }
+
+    /** Frees the model and cancels a running load, the next {@link #preload} loads it again. */
+    public static synchronized void unload() {
+        sGeneration++;
+        sLoading = false;
+        sFailures = 0;
+        sModel = null;
+    }
+
+    /** Removes the typed words the model keeps, to not recompute them at the next space. Main thread only. */
+    public static void clearCache() {
+        final CommaModel model = sModel;
+        if (model != null) model.clearCache();
+    }
+
+    /** What {@link #clearCache} would remove. Main thread only. */
+    public static List<String> cachedWords() {
+        final CommaModel model = sModel;
+        return model == null ? new ArrayList<>() : model.cachedWords();
+    }
+
+    /** Shift of the thresholds in logit space for the setting value, positive means fewer commas. */
+    static float shift(String mode) {
+        return "strict".equals(mode) ? 0.6f : "often".equals(mode) ? -0.6f : 0f;
+    }
+
+    /** Whether any step processed so far says there is a comma before word {@code gap}. */
+    static boolean wantsComma(float[][] probability, float[] thresholds, int gap, float shift) {
+        for (int lag = 0; lag < CommaModel.LAGS && gap + lag < probability.length; lag++) {
+            double odds = thresholds[lag] / (1 - thresholds[lag]) * Math.exp(shift);
+            if (probability[gap + lag][lag] > odds / (1 + odds)) return true;
+        }
+        return false;
     }
 
     private static boolean isRussian(Locale locale) {
@@ -109,7 +168,19 @@ public final class RussianCommaAutocorrect {
     }
 
     /** Words of the sentence which starts at {@code from} and ends before {@code to}. */
-    private static List<Word> split(String text, int from, int to) {
+    /** "4%" or "20°" is one word, a comma may follow it. */
+    private static boolean isNumberSuffix(String text, int i) {
+        return i > 0 && NUMBER_SUFFIXES.indexOf(text.charAt(i)) >= 0 && Character.isDigit(text.charAt(i - 1));
+    }
+
+    /** The separator in "12,5" or "3.14" belongs to the number. */
+    private static boolean isInsideNumber(String text, int i) {
+        final char c = text.charAt(i);
+        return (c == ',' || c == '.') && i > 0 && i + 1 < text.length()
+                && Character.isDigit(text.charAt(i - 1)) && Character.isDigit(text.charAt(i + 1));
+    }
+
+    static List<Word> split(String text, int from, int to) {
         List<Word> words = new ArrayList<>();
         boolean comma = false;
         boolean other = false;
@@ -119,9 +190,11 @@ public final class RussianCommaAutocorrect {
             if (isWordChar(c)) {
                 int end = i + 1;
                 while (end < to && (isWordChar(text.charAt(end))
-                        || text.charAt(end) == '-' && end + 1 < to && isWordChar(text.charAt(end + 1)))) {
+                        || text.charAt(end) == '-' && end + 1 < to && isWordChar(text.charAt(end + 1))
+                        || isInsideNumber(text, end))) {
                     end++;
                 }
+                if (end < to && isNumberSuffix(text, end)) end++;
                 Word word = new Word(i, end);
                 word.comma = comma && !words.isEmpty();
                 word.other = other && !words.isEmpty();
@@ -146,9 +219,9 @@ public final class RussianCommaAutocorrect {
     public boolean onSeparator(
             RichInputConnection connection,
             EditorInfo editorInfo,
-            Locale subtypeLocale
+            Locale subtypeLocale,
+            String mode
     ) {
-        clearUndo();
         final CommaModel model = sModel;
         if (model == null || connection == null
                 || !isRussian(subtypeLocale)
@@ -164,24 +237,30 @@ public final class RussianCommaAutocorrect {
         // Only one word in the field: a new message.
         if (text.length() < CONTEXT_CHARS && text.trim().indexOf(' ') < 0) memory.clear();
 
-        // Either "word " or a finished sentence: "word." / "word? "
+        // Either "word " or a finished sentence: "word." / "word? " / a line finished with Enter.
         int end = text.length();
-        final boolean space = text.charAt(end - 1) == ' ';
-        if (space) end--;
         boolean sentenceEnd = false;
+        // A new line really ends the sentence, so the model may be told so even without a full stop.
+        final boolean newLine = text.charAt(end - 1) == '\n';
+        if (newLine) {
+            end--;
+            sentenceEnd = true;
+        }
+        final boolean space = end > 0 && text.charAt(end - 1) == ' ';
+        if (space) end--;
         while (end > 0 && SENTENCE_END.indexOf(text.charAt(end - 1)) >= 0) {
             end--;
             sentenceEnd = true;
         }
         if (end == 0) return false;
         final char last = text.charAt(end - 1);
-        if (!isWordChar(last) && IGNORED.indexOf(last) < 0) return false;
+        if (!isWordChar(last) && IGNORED.indexOf(last) < 0 && !isNumberSuffix(text, end - 1)) return false;
         if (!sentenceEnd && !space) return false;
 
         int start = end;
         while (start > 0) {
             char c = text.charAt(start - 1);
-            if (c == '\n' || SENTENCE_END.indexOf(c) >= 0) break;
+            if (c == '\n' || SENTENCE_END.indexOf(c) >= 0 && !isInsideNumber(text, start - 1)) break;
             start--;
         }
         List<Word> words = split(text, start, end);
@@ -214,15 +293,10 @@ public final class RussianCommaAutocorrect {
         final int newest = probability.length - 1;
         for (int gap = Math.max(1, newest - (CommaModel.LAGS - 1)); gap < count; gap++) {
             Word word = words.get(gap);
-            if (word.comma || word.other) continue;
-            boolean wanted = false;
-            for (int lag = 0; lag < CommaModel.LAGS; lag++) {
-                int step = gap + lag;
-                // Without sentence end only the newest step is new, older ones were checked before.
-                if (step > newest || (!sentenceEnd && step != newest)) continue;
-                if (probability[step][lag] > model.thresholds[lag]) wanted = true;
-            }
-            if (!wanted) continue;
+            // Older steps are checked too: words from gestures or suggestions don't send a separator,
+            // so their step may not have been checked yet. Removed commas stay in memory.
+            if (word.comma || word.other
+                    || !wantsComma(probability, model.thresholds, gap, shift(mode))) continue;
             final int position = words.get(gap - 1).end;
             final String context = context(normalized, gap);
             final int absolute = cursor < 0 ? position : cursor - (text.length() - position);
@@ -242,9 +316,6 @@ public final class RussianCommaAutocorrect {
         connection.deleteTextBeforeCursor(original.length());
         connection.commitText(replacement.toString(), 1);
 
-        undoOriginal = original;
-        undoInserted = replacement.toString();
-        undoCursor = connection.getExpectedSelectionEnd();
         return true;
     }
 
@@ -276,41 +347,9 @@ public final class RussianCommaAutocorrect {
         if (memory.size() > MAX_MEMORY) memory.remove(0);
     }
 
-    public boolean tryUndoOnBackspace(RichInputConnection connection) {
-        if (connection == null || undoInserted == null || undoOriginal == null) {
-            clearUndo();
-            return false;
-        }
-
-        if (connection.getExpectedSelectionEnd() != undoCursor) {
-            clearUndo();
-            return false;
-        }
-
-        CharSequence before =
-                connection.getTextBeforeCursor(undoInserted.length(), 0);
-
-        if (before == null || !undoInserted.contentEquals(before)) {
-            clearUndo();
-            return false;
-        }
-
-        connection.deleteTextBeforeCursor(undoInserted.length());
-        connection.commitText(undoOriginal, 1);
-
-        clearUndo();
-        return true;
-    }
-
-    public void clearUndo() {
-        undoOriginal = null;
-        undoInserted = null;
-        undoCursor = -1;
-    }
-
     /** A new text field. */
     public void reset() {
-        clearUndo();
         memory.clear();
+        clearCache();
     }
 }

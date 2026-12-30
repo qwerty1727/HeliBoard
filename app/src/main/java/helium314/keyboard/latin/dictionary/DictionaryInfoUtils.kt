@@ -90,7 +90,7 @@ object DictionaryInfoUtils {
     }
 
     /** Helper method to the list of non-empty cache directories, one for each distinct locale. */
-    fun getCacheDirectories(context: Context) = File(getWordListCacheDirectory(context)).listFiles()
+    fun getCacheDirectories(context: Context) = File(getWordListCacheDirectory(context)).listFiles().orEmpty()
         ?.filter { it.isDirectory && !it.list().isNullOrEmpty() }.orEmpty()
 
     /** Find out the cache directory associated with a specific locale. */

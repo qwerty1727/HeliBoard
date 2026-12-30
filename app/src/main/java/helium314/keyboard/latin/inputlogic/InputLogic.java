@@ -222,6 +222,7 @@ public final class InputLogic {
             StatsUtils.onWordCommitUserTyped(mWordComposer.getTypedWord(), mWordComposer.isBatchMode());
         }
         resetComposingState(true);
+        RussianCommaAutocorrect.clearCache();
         mInputLogicHandler.reset();
         mSpaceState = SpaceState.NONE;
     }
@@ -411,7 +412,6 @@ public final class InputLogic {
         // We set this to NONE because after a cursor move, we don't want the space
         // state-related special processing to kick in.
         mSpaceState = SpaceState.NONE;
-        mCommaAuto.clearUndo();
 
         final boolean selectionChangedOrSafeToReset =
                 oldSelStart != newSelStart || oldSelEnd != newSelEnd // selection changed
@@ -1244,7 +1244,11 @@ public final class InputLogic {
         }
 
         // Automatic commas for Russian
-        mCommaAuto.onSeparator(mConnection, mLatinIME.getCurrentInputEditorInfo(), preloadCommaModel());
+        final Locale commaLocale = preloadCommaModel();
+        final String commaMode = Settings.getValues().mRussianCommas;
+        if (!"off".equals(commaMode)) {
+            mCommaAuto.onSeparator(mConnection, mLatinIME.getCurrentInputEditorInfo(), commaLocale, commaMode);
+        }
 
         inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
     }
@@ -1252,7 +1256,9 @@ public final class InputLogic {
     /** Loads the comma model if the current layout is Russian, returns the layout's locale. */
     private Locale preloadCommaModel() {
         final Locale locale = RichInputMethodManager.getInstance().getCurrentSubtypeLocale();
-        if ("ru".equals(locale.getLanguage())) {
+        if ("off".equals(Settings.getValues().mRussianCommas)) {
+            RussianCommaAutocorrect.unload();
+        } else if ("ru".equals(locale.getLanguage())) {
             RussianCommaAutocorrect.preload(mLatinIME.getAssets());
         }
         return locale;
@@ -1265,12 +1271,6 @@ public final class InputLogic {
      */
         private void handleBackspaceEvent(Event event, InputTransaction inputTransaction, boolean deleteWord) {
     // Сначала пробуем отменить только что вставленную авто-запятую
-    if (!deleteWord && mCommaAuto.tryUndoOnBackspace(mConnection)) {
-        inputTransaction.setDidAffectContents();
-        inputTransaction.requireShiftUpdate(InputTransaction.SHIFT_UPDATE_NOW);
-        return;
-    }
-
     mSpaceState = SpaceState.NONE;
     mDeleteCount++;
         SettingsValues sv = inputTransaction.getSettingsValues();
@@ -1441,7 +1441,15 @@ public final class InputLogic {
             // Consider unlearning the word being deleted (if we have not done so already).
             unlearnWordBeingDeleted(inputTransaction.getSettingsValues());
         }
-        restartSuggestionsAfterDelete(inputTransaction);
+        if (event.isKeyRepeat()) {
+            // Don't reopen words as composing text while Backspace is held: editors that lag behind
+            // then insert a copy of the word on the next delete. Resume once the key is released
+            // (the delay is longer than the repeat interval, so each repeat postpones it).
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+            mLatinIME.mHandler.postResumeSuggestions(true /* shouldDelay */);
+        } else {
+            restartSuggestionsAfterDelete(inputTransaction);
+        }
     }
 
     private void restartSuggestionsAfterDelete(InputTransaction inputTransaction) {

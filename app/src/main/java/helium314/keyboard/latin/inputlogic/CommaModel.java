@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
  * Runs fully on the device; no Android dependencies.
  * <p>
  * Trained on UD_Russian-Taiga and UD_Russian-GSD (CC BY-SA 4.0) and public domain
- * Russian literature, plus generated sentences with profanity and chat phrases.
+ * Russian literature, chat dialogues from Koziev/NLP_Datasets (CC0), plus generated
+ * sentences with profanity and chat phrases.
  * The weights are in assets/ru_commas.bin.
  */
 final class CommaModel {
@@ -33,7 +34,10 @@ final class CommaModel {
     private final int dw, ds, hidden, mlp;
     final float[] thresholds = new float[LAGS];
     private final Map<String, Integer> words, suffixes3, suffixes4;
-    private final float[][] wordVectors, suffix3Vectors, suffix4Vectors;
+    /** The word table is by far the largest, so it stays in bytes; a row is scaled when it is used. */
+    private final byte[] wordVectors;
+    private final float[] wordScales;
+    private final float[][] suffix3Vectors, suffix4Vectors;
     private final float[][] gateWeights, stateWeights, mlpWeights, outWeights;
     private final float[] gateBias, stateBias, mlpBias, outBias;
 
@@ -51,7 +55,9 @@ final class CommaModel {
         suffixes3 = readVocabulary(in);
         suffixes4 = readVocabulary(in);
         final int input = dw + 2 * ds + 3;
-        wordVectors = readMatrix(in, words.size(), dw);
+        wordScales = readScales(in, words.size(), dw);
+        wordVectors = new byte[words.size() * dw];
+        in.readFully(wordVectors);
         suffix3Vectors = readMatrix(in, suffixes3.size(), ds);
         suffix4Vectors = readMatrix(in, suffixes4.size(), ds);
         gateWeights = readMatrix(in, 2 * hidden, input + hidden);
@@ -87,10 +93,15 @@ final class CommaModel {
         return size;
     }
 
-    private static float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
+    /** A matrix is stored as its shape, one scale per row and one signed byte per value. */
+    private static float[] readScales(DataInputStream in, int rows, int columns) throws IOException {
         if (in.readInt() != rows || in.readInt() != columns)
             throw new IOException("broken comma model: unexpected matrix shape");
-        float[] scales = readFloats(in, rows);
+        return readFloats(in, rows);
+    }
+
+    private static float[][] readMatrix(DataInputStream in, int rows, int columns) throws IOException {
+        float[] scales = readScales(in, rows, columns);
         float[][] result = new float[rows][columns];
         byte[] row = new byte[columns];
         for (int r = 0; r < rows; r++) {
@@ -224,7 +235,8 @@ final class CommaModel {
     private float[] input(String word, boolean commaThreeBack, boolean other, boolean first) {
         int inputSize = dw + 2 * ds + 3;
         float[] x = new float[inputSize];
-        System.arraycopy(wordVectors[word == null ? 1 : lookup(words, word)], 0, x, 0, dw);
+        final int id = word == null ? 1 : lookup(words, word);
+        for (int i = 0; i < dw; i++) x[i] = wordVectors[id * dw + i] * wordScales[id];
         System.arraycopy(suffix3Vectors[word == null ? 1 : lookup(suffixes3, suffix(word, 3))], 0, x, dw, ds);
         System.arraycopy(suffix4Vectors[word == null ? 1 : lookup(suffixes4, suffix(word, 4))], 0, x, dw + ds, ds);
         x[inputSize - 3] = commaThreeBack ? 1 : 0;

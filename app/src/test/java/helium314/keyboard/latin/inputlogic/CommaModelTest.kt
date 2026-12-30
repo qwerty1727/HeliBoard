@@ -18,6 +18,18 @@ class CommaModelTest {
         }
     }
 
+    @Test fun cacheIsCleared() {
+        commas("если хочешь приходи", false)
+        assertEquals(listOf("если", "хочешь", "приходи"), model.cachedWords())
+        RussianCommaAutocorrect.setModel(model)
+        RussianCommaAutocorrect().reset() // what a new text field does
+        assertEquals(emptyList(), RussianCommaAutocorrect.cachedWords())
+        assertEquals(listOf(2), commas("если хочешь приходи", false))
+        RussianCommaAutocorrect.clearCache()
+        assertEquals(emptyList(), model.cachedWords())
+        RussianCommaAutocorrect.setModel(null)
+    }
+
     @Test fun commaBeforeImperative() = assertEquals(listOf(2), commas("если хочешь приходи", false))
 
     @Test fun noCommaInQuestion() = assertEquals(emptyList(), commas("ты когда придёшь домой", true))

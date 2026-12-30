@@ -116,6 +116,18 @@ public final class RussianCommaAutocorrect {
         sModel = null;
     }
 
+    /** Removes the typed words the model keeps, to not recompute them at the next space. Main thread only. */
+    public static void clearCache() {
+        final CommaModel model = sModel;
+        if (model != null) model.clearCache();
+    }
+
+    /** What {@link #clearCache} would remove. Main thread only. */
+    public static List<String> cachedWords() {
+        final CommaModel model = sModel;
+        return model == null ? new ArrayList<>() : model.cachedWords();
+    }
+
     /** Shift of the thresholds in logit space for the setting value, positive means fewer commas. */
     static float shift(String mode) {
         return "strict".equals(mode) ? 0.6f : "often".equals(mode) ? -0.6f : 0f;
@@ -338,5 +350,6 @@ public final class RussianCommaAutocorrect {
     /** A new text field. */
     public void reset() {
         memory.clear();
+        clearCache();
     }
 }

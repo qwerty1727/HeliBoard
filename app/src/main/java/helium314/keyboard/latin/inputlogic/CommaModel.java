@@ -175,6 +175,18 @@ final class CommaModel {
     /** The sentence typed so far, so that usually only the new word has to be computed. */
     private final List<Step> cache = new ArrayList<>();
 
+    /** Forgets the sentence typed so far. */
+    void clearCache() {
+        cache.clear();
+    }
+
+    /** The normalized words which are kept in memory right now. */
+    List<String> cachedWords() {
+        List<String> result = new ArrayList<>(cache.size());
+        for (Step step : cache) result.add(step.word);
+        return result;
+    }
+
     /**
      * Not thread safe.
      *

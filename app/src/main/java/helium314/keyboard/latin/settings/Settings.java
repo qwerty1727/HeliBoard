@@ -269,6 +269,9 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
         // free the comma model right away, not only at the next separator
         if (PREF_RUSSIAN_COMMAS.equals(key) && "off".equals(prefs.getString(key, Defaults.PREF_RUSSIAN_COMMAS)))
             RussianCommaAutocorrect.unload();
+        // entering and leaving incognito mode: nothing typed before stays in the comma model
+        if (PREF_ALWAYS_INCOGNITO_MODE.equals(key))
+            RussianCommaAutocorrect.clearCache();
         mSettingsValuesLock.lock();
         try {
             if (mSettingsValues == null) {

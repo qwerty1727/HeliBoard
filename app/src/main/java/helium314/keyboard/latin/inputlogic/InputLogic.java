@@ -222,6 +222,7 @@ public final class InputLogic {
             StatsUtils.onWordCommitUserTyped(mWordComposer.getTypedWord(), mWordComposer.isBatchMode());
         }
         resetComposingState(true);
+        RussianCommaAutocorrect.clearCache();
         mInputLogicHandler.reset();
         mSpaceState = SpaceState.NONE;
     }
